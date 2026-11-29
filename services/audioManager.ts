@@ -48,6 +48,13 @@ const LEAD: Record<OrganId | 'menu', number[]> = {
     menu: [0, 2, 4, 7, 4, 2, 0, 4, 5, 4, 2, 0, 4, 7, 4, 0],
 };
 
+// Tema do menu. O WAV original pesa demais; o MP3 a 320 cabe no jogo
+// e o loop é fechado no relógio do áudio, não no arquivo.
+const MENU_BED_URL = new URL('../src/assets/menu.mp3', import.meta.url).href;
+const MENU_LEVEL = 0.95;
+const MENU_XFADE = 4.8;
+const MENU_ENTER = 1.35;
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -110,6 +117,22 @@ export class AudioManager {
   private fallbackOrigin = 0;
   
   private timerID: number | null = null;
+
+  // Cama do menu principal. Vive fora do filtro de pouca vida.
+  private menuBuffer: AudioBuffer | null = null;
+  private menuLoad: Promise<void> | null = null;
+  private menuWanted = false;
+  private menuPlaying = false;
+  private menuPumping = false;
+  private menuMuffled = false;
+  private menuToken = 0;
+  private menuTimer = 0;
+  private menuSources: AudioBufferSourceNode[] = [];
+  private menuBus: GainNode | null = null;
+  private menuFade: GainNode | null = null;
+  private menuDuck: GainNode | null = null;
+  private menuMuffle: BiquadFilterNode | null = null;
+  private menuMuffleB: BiquadFilterNode | null = null;
 
   // Leucogen. A fanfarra sai por fora do filtro de pouca vida.
   private starOn = false;
@@ -213,6 +236,7 @@ export class AudioManager {
     
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
+    this.buildMenuChain();
     const listener = this.ctx.listener;
     if (listener.positionX) {
         listener.positionX.value = 0;
@@ -231,6 +255,7 @@ export class AudioManager {
     try {
         await this.bakeSounds();
         this.updateVolumes();
+        void this.loadMenuBuffer();
         // Tenta iniciar imediatamente
         if (this.ctx.state === 'suspended') {
             await this.ctx.resume().catch(() => {});
@@ -242,9 +267,14 @@ export class AudioManager {
 
   // Novo Helper para forçar resume em eventos de toque
   public resume() {
-      if (this.ctx && this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
+      if (!this.ctx) return;
+      if (this.ctx.state === 'suspended') {
+          void this.ctx.resume().then(() => {
+              if (this.menuWanted && !this.menuPlaying) void this.pumpMenu();
+          }).catch(() => {});
+          return;
       }
+      if (this.menuWanted && !this.menuPlaying) void this.pumpMenu();
   }
 
   private lastFilterFreq = -1;
@@ -641,6 +671,7 @@ export class AudioManager {
     this.musicGain.gain.setValueAtTime(music, now);
     this.sfxGain.gain.setValueAtTime(sfx, now);
     this.applyCoinLevel(now);
+    this.applyMenuLevel(now);
   }
 
   private starLevel(): number {
@@ -1430,6 +1461,12 @@ export class AudioManager {
   }
 
   public stopMusic() {
+    this.haltScore();
+    this.endMenu(true);
+  }
+
+  /** Para a partitura do órgão. A cama do menu fica onde está. */
+  private haltScore() {
     if ((this.starOn || this.starHeld) && this.ctx) this.finishStarAudio(this.ctx.currentTime, false);
     this.starOn = false;
     this.starHeld = false;
@@ -1444,7 +1481,207 @@ export class AudioManager {
   }
 
   public startGameMusic() { this.startTrack('GAME'); }
-  public startMenuMusic() { this.startTrack('MENU'); }
+
+  public startMenuMusic() {
+    if (this.menuWanted && (this.menuPlaying || this.menuPumping)) return;
+    if (this.isPlaying || this.currentTrack !== 'NONE') this.haltScore();
+    this.menuToken++;
+    this.stopMenuSources();
+    this.menuWanted = true;
+    if (this.ctx && this.menuFade) {
+        const now = this.ctx.currentTime;
+        this.menuFade.gain.cancelScheduledValues(now);
+        this.menuFade.gain.setValueAtTime(1, now);
+    }
+    void this.pumpMenu();
+  }
+
+  /** Sai do menu principal. A música abaixa e só então solta as vozes. */
+  public stopMenuMusic() {
+    if (!this.menuWanted && !this.menuPlaying && !this.menuPumping) return;
+    this.endMenu(false);
+  }
+
+  /** Menus de dentro do título: a cama continua, só perde o ar. */
+  public setMenuMuffle(on: boolean) {
+    this.menuMuffled = on;
+    this.applyMenuMuffle();
+  }
+
+  private buildMenuChain() {
+    if (!this.ctx || !this.masterGain || this.menuBus) return;
+    const ctx = this.ctx;
+    this.menuBus = ctx.createGain();
+    this.menuBus.gain.value = MENU_LEVEL;
+    this.menuFade = ctx.createGain();
+    this.menuFade.gain.value = 1;
+    this.menuDuck = ctx.createGain();
+    this.menuDuck.gain.value = 1;
+    this.menuMuffle = ctx.createBiquadFilter();
+    this.menuMuffle.type = 'lowpass';
+    this.menuMuffle.frequency.value = 20000;
+    this.menuMuffle.Q.value = 0.65;
+    this.menuMuffleB = ctx.createBiquadFilter();
+    this.menuMuffleB.type = 'lowpass';
+    this.menuMuffleB.frequency.value = 20000;
+    this.menuMuffleB.Q.value = 0.55;
+    this.menuBus.connect(this.menuFade);
+    this.menuFade.connect(this.menuDuck);
+    this.menuDuck.connect(this.menuMuffle);
+    this.menuMuffle.connect(this.menuMuffleB);
+    // Fora do compressor: a cama não come o clique dos botões.
+    this.menuMuffleB.connect(this.masterGain);
+    this.applyMenuMuffle();
+  }
+
+  private applyMenuLevel(now = this.ctx?.currentTime ?? 0) {
+    if (!this.menuBus || !this.ctx) return;
+    const music = Math.max(0, Math.min(1, this.settings.music)) * MENU_LEVEL;
+    this.menuBus.gain.cancelScheduledValues(now);
+    this.menuBus.gain.setValueAtTime(Math.max(0.0001, music), now);
+    try {
+        this.menuBus.channelCountMode = 'explicit';
+        this.menuBus.channelCount = this.settings.mono ? 1 : 2;
+        this.menuBus.channelInterpretation = 'speakers';
+    } catch {
+        // O nó já pode estar puxando áudio. O volume continua valendo.
+    }
+  }
+
+  private applyMenuMuffle() {
+    if (!this.ctx || !this.menuMuffle || !this.menuMuffleB || !this.menuDuck) return;
+    const now = this.ctx.currentTime;
+    const shut = this.menuMuffled;
+    const low = shut ? 860 : 20000;
+    const high = shut ? 1280 : 20000;
+    const duck = shut ? 0.78 : 1;
+    const glide = shut ? 0.22 : 0.16;
+    this.menuMuffle.frequency.setTargetAtTime(low, now, glide);
+    this.menuMuffleB.frequency.setTargetAtTime(high, now, glide);
+    this.menuDuck.gain.setTargetAtTime(duck, now, glide);
+  }
+
+  private loadMenuBuffer(): Promise<void> {
+    if (this.menuBuffer) return Promise.resolve();
+    if (this.menuLoad) return this.menuLoad;
+    const run = (async () => {
+        const res = await fetch(MENU_BED_URL);
+        if (!res.ok) throw new Error('menu bed');
+        const raw = await res.arrayBuffer();
+        if (!this.ctx) throw new Error('menu bed');
+        this.menuBuffer = await this.ctx.decodeAudioData(raw);
+    })();
+    this.menuLoad = run.then(() => undefined, () => {
+        this.menuLoad = null;
+    });
+    return this.menuLoad;
+  }
+
+  private async pumpMenu() {
+    if (!this.menuWanted || this.menuPlaying || this.menuPumping) return;
+    this.menuPumping = true;
+    try {
+        if (!this.ctx) await this.init();
+        if (!this.menuWanted || !this.ctx) return;
+        this.buildMenuChain();
+        if (this.ctx.state === 'suspended') {
+            try { await this.ctx.resume(); } catch { /* espera o gesto */ }
+        }
+        if (this.ctx.state !== 'running') return;
+        await this.loadMenuBuffer();
+        if (!this.menuWanted || !this.menuBuffer || this.menuPlaying || !this.menuBus) return;
+        this.applyMenuLevel();
+        this.applyMenuMuffle();
+        this.menuPlaying = true;
+        this.armMenuVoice(this.ctx.currentTime + 0.06, MENU_ENTER);
+    } finally {
+        this.menuPumping = false;
+    }
+  }
+
+  /** Curva seno/cosseno em degraus. A soma das duas vozes fica estável no meio do loop. */
+  private powerRamp(param: AudioParam, t0: number, dur: number, from: number, to: number) {
+    const steps = 8;
+    const rise = to > from;
+    param.setValueAtTime(Math.max(0.0008, from), t0);
+    for (let i = 1; i <= steps; i++) {
+        const p = i / steps;
+        const shaped = rise ? Math.sin((p * Math.PI) / 2) : Math.cos((p * Math.PI) / 2);
+        const value = rise ? from + (to - from) * shaped : to + (from - to) * shaped;
+        param.linearRampToValueAtTime(Math.max(0.0008, value), t0 + dur * p);
+    }
+  }
+
+  private armMenuVoice(when: number, fadeIn: number) {
+    if (!this.ctx || !this.menuBuffer || !this.menuBus || !this.menuWanted) return;
+    const ctx = this.ctx;
+    const dur = this.menuBuffer.duration;
+    const overlap = Math.min(MENU_XFADE, Math.max(1.5, dur * 0.2));
+    const startAt = Math.max(when, ctx.currentTime + 0.02);
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = this.menuBuffer;
+    this.powerRamp(gain.gain, startAt, Math.max(0.08, fadeIn), 0.0008, 1);
+    const outAt = startAt + dur - overlap;
+    if (outAt > startAt + fadeIn + 0.2) this.powerRamp(gain.gain, outAt, overlap, 1, 0.0008);
+    src.connect(gain);
+    gain.connect(this.menuBus);
+    try {
+        src.start(startAt);
+        src.stop(startAt + dur + 0.03);
+    } catch {
+        return;
+    }
+    this.menuSources.push(src);
+    src.onended = () => {
+        const index = this.menuSources.indexOf(src);
+        if (index >= 0) this.menuSources.splice(index, 1);
+        try { gain.disconnect(); src.disconnect(); } catch { /* já solto */ }
+    };
+
+    const token = this.menuToken;
+    const nextAt = startAt + dur - overlap;
+    const wait = Math.max(40, (nextAt - ctx.currentTime - 0.45) * 1000);
+    window.clearTimeout(this.menuTimer);
+    this.menuTimer = window.setTimeout(() => {
+        if (token !== this.menuToken || !this.menuWanted || !this.ctx) return;
+        const at = nextAt < this.ctx.currentTime + 0.03 ? this.ctx.currentTime + 0.04 : nextAt;
+        this.armMenuVoice(at, overlap);
+    }, wait);
+  }
+
+  private stopMenuSources() {
+    window.clearTimeout(this.menuTimer);
+    this.menuTimer = 0;
+    for (const src of this.menuSources) {
+        try { src.onended = null; src.stop(); src.disconnect(); } catch { /* já parou */ }
+    }
+    this.menuSources = [];
+  }
+
+  private endMenu(hard: boolean) {
+    const token = ++this.menuToken;
+    this.menuWanted = false;
+    this.menuPlaying = false;
+    this.menuPumping = false;
+    window.clearTimeout(this.menuTimer);
+    this.menuTimer = 0;
+    if (hard || !this.ctx || !this.menuFade || this.menuSources.length === 0) {
+        this.stopMenuSources();
+        if (this.ctx && this.menuFade) this.menuFade.gain.setValueAtTime(1, this.ctx.currentTime);
+        return;
+    }
+    const now = this.ctx.currentTime;
+    const gain = this.menuFade.gain;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(Math.max(0.0008, gain.value), now);
+    gain.linearRampToValueAtTime(0.0008, now + 0.62);
+    window.setTimeout(() => {
+        if (token !== this.menuToken || this.menuWanted) return;
+        this.stopMenuSources();
+        if (this.ctx && this.menuFade) this.menuFade.gain.setValueAtTime(1, this.ctx.currentTime);
+    }, 700);
+  }
 
   private startTrack(track: 'MENU' | 'GAME') {
       if (!this.ctx) {

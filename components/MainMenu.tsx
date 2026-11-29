@@ -181,6 +181,12 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
 
     useEffect(() => {
         if (showIntro || !isVisible) return;
+        audioManager.startMenuMusic();
+        audioManager.setMenuMuffle(false);
+    }, [showIntro, isVisible]);
+
+    useEffect(() => {
+        if (showIntro || !isVisible) return;
         let frame = 0;
         let last = 0;
         const tick = (now: number) => {
@@ -213,7 +219,6 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
         
         audioManager.menuAccent('play');
         props.onStart();
-        audioManager.startMenuMusic();
     };
 
     // Se a Intro estiver ativa, mostra ela e bloqueia o resto

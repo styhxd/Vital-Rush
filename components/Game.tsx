@@ -1356,6 +1356,26 @@ export const Game: React.FC = () => {
       }
   };
 
+  // A cama do título segue o menu. Nos menus de dentro ela abaixa o ar;
+  // no meio da run ela sai, para a música do órgão entrar limpa.
+  useEffect(() => {
+      const nested =
+          gameState === GameState.ACHIEVEMENTS ||
+          gameState === GameState.MANUAL ||
+          gameState === GameState.RANKING ||
+          ((gameState === GameState.SETTINGS || gameState === GameState.CONTROLS) && lastGameState === GameState.MENU);
+      if (gameState === GameState.MENU) {
+          audioManager.setMenuMuffle(false);
+          return;
+      }
+      if (nested) {
+          audioManager.startMenuMusic();
+          audioManager.setMenuMuffle(true);
+          return;
+      }
+      audioManager.stopMenuMusic();
+  }, [gameState, lastGameState]);
+
   // --- ROTAÇÃO AUTOMÁTICA VISUAL ---
   // Se estiver em modo retrato, o estilo abaixo força o jogo a girar 90 graus
   // e ocupar a tela "deitada", forçando o usuário a girar o aparelho.
@@ -2204,7 +2224,7 @@ export const Game: React.FC = () => {
           language={language}
           difficulty={difficulty}
           isPlatinum={isPlatinum}
-          onStart={() => { handleStartGame(); audioManager.startMenuMusic(); }}
+          onStart={handleStartGame}
           onManual={() => setGameState(GameState.MANUAL)}
           onSettings={openSettings}
           onAchievements={openAchievements}
@@ -2241,6 +2261,7 @@ export const Game: React.FC = () => {
               const next = { ...audioSettings, mono: !audioSettings.mono };
               setAudioSettings(next);
               audioManager.settings = isMuted ? { ...next, master: 0 } : next;
+              audioManager.updateVolumes();
               if (!isMuted) audioManager.playFieldDemo();
           }}
           onClose={closeSettings}
