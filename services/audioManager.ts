@@ -1776,6 +1776,7 @@ export class AudioManager {
           void this.init().then(() => this.startTrack(track));
           return;
       }
+      if (this.ctx.state === 'suspended') void this.ctx.resume();
       if (this.starHeld && track === 'GAME') {
           this.resumeStar();
           return;

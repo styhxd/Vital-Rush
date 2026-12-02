@@ -39,7 +39,8 @@ export class OrganBed {
     private bed: GainNode | null = null;
     private trim: GainNode | null = null;
     private kickGain: GainNode | null = null;
-    private kickBuf: AudioBuffer | null = null;
+    private kickSoft: AudioBuffer | null = null;
+    private kickHard: AudioBuffer | null = null;
     private verbSend: GainNode | null = null;
     private echoSend: GainNode | null = null;
     private pre: DelayNode | null = null;
@@ -221,7 +222,18 @@ export class OrganBed {
         this.running = false;
         this.due.length = 0;
         this.armed = 0;
+        this.releaseBed();
         this.stopVoice(this.ctx ? this.ctx.currentTime : 0);
+    }
+
+    /** O sidechain não pode ficar no meio do mergulho quando a pausa solta a faixa. */
+    private releaseBed() {
+        const bed = this.bed;
+        const ctx = this.ctx;
+        if (!bed || !ctx) return;
+        const now = ctx.currentTime;
+        bed.gain.cancelScheduledValues(now);
+        bed.gain.setValueAtTime(1, now);
     }
 
     start() {
@@ -367,43 +379,48 @@ export class OrganBed {
         this.voiceGain = null;
         this.stopKicks(at);
         if (!prev) return;
+        const t = Math.max(at, this.ctx?.currentTime ?? at);
         try {
             if (prevGain && this.ctx) {
-                const t = Math.max(at, this.ctx.currentTime);
                 prevGain.gain.cancelScheduledValues(t);
                 prevGain.gain.setValueAtTime(0.0001, t);
             }
-            prev.stop(Math.max(at, this.ctx?.currentTime ?? at));
+            prev.stop(t);
         } catch { /* já parou */ }
+        try { prev.disconnect(); } catch { /* já solto */ }
+        try { prevGain?.disconnect(); } catch { /* já solto */ }
     }
 
     private kick(time: number) {
         const ctx = this.ctx;
         const dest = this.kickGain;
-        const buf = this.kickBuf;
+        const buf = this.finale ? this.kickHard : this.kickSoft;
         if (!ctx || !dest || !buf) return;
         const src = ctx.createBufferSource();
         src.buffer = buf;
-        const g = ctx.createGain();
-        g.gain.value = this.finale ? 1.05 : 0.92;
-        src.connect(g);
-        g.connect(dest);
+        src.connect(dest);
         try { src.start(time); } catch { /* contexto fechado */ }
         src.onended = () => {
-            try { src.disconnect(); g.disconnect(); } catch { /* já solto */ }
+            try { src.disconnect(); } catch { /* já solto */ }
             const index = this.kicks.indexOf(src);
             if (index >= 0) this.kicks.splice(index, 1);
         };
         this.kicks.push(src);
-        if (this.kicks.length > 12) this.kicks.splice(0, this.kicks.length - 12);
+        if (this.kicks.length > 12) {
+            const dropped = this.kicks.splice(0, this.kicks.length - 12);
+            for (const old of dropped) {
+                try { old.disconnect(); } catch { /* já solto */ }
+            }
+        }
     }
 
     private stopKicks(at: number) {
         const t = Math.max(at, this.ctx?.currentTime ?? at);
-        for (const src of this.kicks) {
-            try { src.stop(t); } catch { /* já tocou */ }
+        const live = this.kicks.splice(0, this.kicks.length);
+        for (const src of live) {
+            try { src.onended = null; src.stop(t); } catch { /* já tocou */ }
+            try { src.disconnect(); } catch { /* já solto */ }
         }
-        this.kicks.length = 0;
     }
 
     private duck(time: number) {
@@ -606,7 +623,21 @@ export class OrganBed {
         }
         const g = peak > 0 ? 0.94 / peak : 1;
         for (let i = 0; i < n; i++) out[i] = raw[i] * g;
-        this.kickBuf = buf;
+        this.kickSoft = this.gainCopy(buf, 0.92);
+        this.kickHard = this.gainCopy(buf, 1.05);
+    }
+
+    /** O mesmo kick, com o ganho que antes nascia num nó novo a cada tiro. */
+    private gainCopy(src: AudioBuffer, gain: number): AudioBuffer {
+        const ctx = this.ctx;
+        if (!ctx) return src;
+        const copy = ctx.createBuffer(src.numberOfChannels, src.length, src.sampleRate);
+        for (let ch = 0; ch < src.numberOfChannels; ch++) {
+            const from = src.getChannelData(ch);
+            const to = copy.getChannelData(ch);
+            for (let i = 0; i < from.length; i++) to[i] = from[i] * gain;
+        }
+        return copy;
     }
 }
 
