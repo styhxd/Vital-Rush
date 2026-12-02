@@ -52,6 +52,7 @@ export class OrganBed {
 
     private decoded: Array<AudioBuffer | null> = [null, null, null, null, null];
     private jobs: Array<Promise<AudioBuffer> | null> = [null, null, null, null, null];
+    private rawJobs: Array<Promise<ArrayBuffer> | null> = [null, null, null, null, null];
 
     private layerWant = 0;
     private layerHave = 0;
@@ -141,6 +142,12 @@ export class OrganBed {
         this.fxEcho = echoLp;
 
         this.renderKick();
+        this.prime();
+    }
+
+    /** Baixa e converte a primeira camada em segundo plano, sem segurar o jogo. */
+    prime() {
+        void this.decode(0).catch(() => {});
     }
 
     /** O slider da música. O kick não passa pelo compressor, então o volume vem na mão. */
@@ -201,13 +208,15 @@ export class OrganBed {
         this.want = true;
         const token = ++this.token;
         const layer = this.layerWant;
+        if (!this.running) this.go();
         void this.decode(layer).then(() => {
             if (!this.want || token !== this.token || !this.ctx) return;
             this.failed = false;
-            this.layerHave = layer;
-            this.go();
+            if (!this.voice) this.swapLayer = layer;
         }).catch(() => {
-            if (token === this.token) this.failed = true;
+            if (token !== this.token) return;
+            this.failed = true;
+            this.hold();
         });
     }
 
@@ -434,20 +443,101 @@ export class OrganBed {
         const have = this.decoded[index];
         if (have) return Promise.resolve(have);
         const pending = this.jobs[index];
-        if (pending) return pending;
+        if (pending) {
+            return pending.then((buffer) => {
+                this.decoded[index] = buffer;
+                return buffer;
+            });
+        }
         const job = (async () => {
-            const res = await fetch(this.spec.urls[index]);
-            if (!res.ok || !this.ctx) throw new Error('organ bed');
-            const raw = await res.arrayBuffer();
-            const buffer = await this.ctx.decodeAudioData(raw.slice(0));
+            const raw = await this.bytes(index);
+            if (!this.ctx) throw new Error('organ bed');
+            const buffer = await this.pcmToBuffer(raw);
             this.decoded[index] = buffer;
-            this.beatSec = buffer.duration / this.spec.loopBeats;
+            if (!this.running) this.beatSec = buffer.duration / this.spec.loopBeats;
             this.keepLoaded();
             return buffer;
         })();
         this.jobs[index] = job;
-        job.catch(() => { this.jobs[index] = null; });
+        job.catch(() => {
+            this.jobs[index] = null;
+            this.rawJobs[index] = null;
+        });
         return job;
+    }
+
+    private bytes(index: number): Promise<ArrayBuffer> {
+        const pending = this.rawJobs[index];
+        if (pending) return pending;
+        const job = fetch(this.spec.urls[index]).then((res) => {
+            if (!res.ok) throw new Error('organ bed');
+            return res.arrayBuffer();
+        });
+        this.rawJobs[index] = job;
+        job.catch(() => { this.rawJobs[index] = null; });
+        return job;
+    }
+
+    /** Converte o PCM numa thread à parte. O tiro não espera esse buffer. */
+    private pcmToBuffer(raw: ArrayBuffer): Promise<AudioBuffer> {
+        const ctx = this.ctx;
+        if (!ctx) return Promise.reject(new Error('organ bed'));
+        const offset = this.dataOffset(raw);
+        const frames = (raw.byteLength - offset) / 4;
+        if (!Number.isFinite(frames) || frames < 2 || offset % 2 !== 0) return Promise.reject(new Error('organ bed'));
+        return new Promise((resolve, reject) => {
+            const worker = this.converter();
+            const finish = () => worker.terminate();
+            const onMessage = (event: MessageEvent<{ L: Float32Array; R: Float32Array }>) => {
+                finish();
+                const buffer = ctx.createBuffer(2, frames, 44100);
+                buffer.getChannelData(0).set(event.data.L);
+                buffer.getChannelData(1).set(event.data.R);
+                resolve(buffer);
+            };
+            const onError = () => {
+                finish();
+                reject(new Error('organ bed'));
+            };
+            worker.addEventListener('message', onMessage, { once: true });
+            worker.addEventListener('error', onError, { once: true });
+            worker.postMessage({ pcm: raw, offset, frames }, [raw]);
+        });
+    }
+
+    private converter(): Worker {
+        const source = `
+            self.onmessage = (event) => {
+                const src = new Int16Array(event.data.pcm, event.data.offset, event.data.frames * 2);
+                const frames = event.data.frames;
+                const L = new Float32Array(frames);
+                const R = new Float32Array(frames);
+                const scale = 1 / 32768;
+                for (let i = 0; i < frames; i++) {
+                    const n = i * 2;
+                    L[i] = src[n] * scale;
+                    R[i] = src[n + 1] * scale;
+                }
+                self.postMessage({ L, R }, [L.buffer, R.buffer]);
+            };
+        `;
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        URL.revokeObjectURL(url);
+        return worker;
+    }
+
+    private dataOffset(raw: ArrayBuffer): number {
+        const view = new DataView(raw);
+        let off = 12;
+        while (off + 8 <= raw.byteLength) {
+            const id = String.fromCharCode(view.getUint8(off), view.getUint8(off + 1), view.getUint8(off + 2), view.getUint8(off + 3));
+            const size = view.getUint32(off + 4, true);
+            const body = off + 8;
+            if (id === 'data') return body;
+            off = body + size + (size % 2);
+        }
+        return 44;
     }
 
     private chamber(ctx: BaseAudioContext): AudioBuffer {
