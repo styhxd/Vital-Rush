@@ -2,7 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { GameEngine, comboDamageMultiplier, COMBO_RAMP_KILLS } from '../services/gameEngine';
-import { organAccent, organNameKey, organVeinStyle, type OrganId } from '../services/organDirector';
+import { organAccent, organNameKey, organStart, organVeinStyle, type OrganId } from '../services/organDirector';
 import { audioManager } from '../services/audioManager';
 import { buzz, crownBuzz } from '../services/haptics';
 import { bossById } from '../services/bosses';
@@ -674,6 +674,54 @@ export const Game: React.FC = () => {
       setCheatInput("");
   };
 
+  const launchHeartRun = () => {
+      if (!canvasRef.current) return;
+      audioManager.init();
+      const newPatient = generatePatient(true);
+      postedRef.current = false;
+      setPatient(newPatient);
+      const jump = organStart('heart');
+      intermissionRef.current = false;
+      passageRef.current = false;
+      setPassage(false);
+      setOutcomeBeat(null);
+      const heartStats = { ...INITIAL_STATS };
+      const engine = new GameEngine(canvasRef.current, heartStats, newPatient, difficulty, colors);
+      engine.organ.id = 'heart';
+      engine.particles = engine.particles.filter((p) => p.id !== 'bg');
+      engine.setLanguage(language);
+      paintLook(engine);
+      engineRef.current = engine;
+      setStats(heartStats);
+      setUpgrades(UPGRADES.map((u) => ({ ...u })));
+      engine.startWave(jump);
+      setUiData({
+          health: INITIAL_STATS.maxHealth,
+          maxHealth: INITIAL_STATS.maxHealth,
+          score: 0,
+          biomass: 0,
+          wave: jump + 1,
+          waveTime: 0,
+          waveDuration: WAVES[jump].duration,
+          energy: 0,
+          maxEnergy: INITIAL_STATS.maxEnergy,
+          combo: 0,
+          dashReady: true,
+          dashProgress: 1,
+          adrenaline: false,
+          adrenalineLeft: ADRENALINE_MAX_DURATION,
+          lives: INITIAL_LIVES,
+          organId: 'heart',
+          star: false,
+      });
+      setWaveDeck(false);
+      setGameState(GameState.PLAYING);
+      setIsPaused(false);
+      audioManager.beginHeartPiece();
+      audioManager.startGameMusic();
+      setCheatInput("");
+  };
+
   const handleCheatInput = (e: React.ChangeEvent<HTMLInputElement>) => {
       const val = e.target.value;
       setCheatInput(val);
@@ -685,11 +733,16 @@ export const Game: React.FC = () => {
           alert("SYSTEM OVERRIDE: APEX PRIVILEGES GRANTED");
           return;
       }
-      const code = val.trim().toLowerCase().replace(/\s+/g, '');
+      const code = val.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '');
       if (code === 'boraficarforte') {
           setCheatInput("");
           setWaveDeck(true);
           audioManager.playPowerUp();
+          return;
+      }
+      if (code === 'coracao') {
+          setCheatInput("");
+          launchHeartRun();
       }
   }
 

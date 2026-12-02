@@ -67,11 +67,18 @@ export const CANVAS_HEIGHT = 1080;
 export const INITIAL_LIVES = 3; 
 export const ADRENALINE_MAX_DURATION = 20;
 
+// O tiro senta na batida: 135 BPM. O intervalo antigo era 450ms.
+// O dano desce na mesma proporção, para o estrago por segundo ficar onde estava.
+export const SHOT_BPM = 135;
+export const SHOT_INTERVAL_MS = 60000 / SHOT_BPM;
+const LEGACY_SHOT_MS = 450;
+const LEGACY_DAMAGE = 15;
+
 // Status iniciais do "Heroi". 
 export const INITIAL_STATS = {
   speed: 4.5, // Leve aumento na velocidade base do player para compensar
-  fireRate: 450, 
-  damage: 15,
+  fireRate: SHOT_INTERVAL_MS,
+  damage: LEGACY_DAMAGE * (SHOT_INTERVAL_MS / LEGACY_SHOT_MS),
   bulletSpeed: 16, 
   bulletCount: 1,
   magnetRadius: 120, // Raio um pouco maior para ajudar na coleta
