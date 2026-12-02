@@ -1,8 +1,8 @@
 /**
  * A faixa do órgão em arquivo. O relógio é o do áudio: um tiro por batida.
  * O tempo não muda. Powerup, oxigênio e o pulso da sala não esticam a música.
- * O kick sai um pouco antes do tempo escrito, porque o tiro aparece no quadro
- * anterior, e sai seco, fora do compressor, senão o ataque chega atrasado.
+ * O kick só existe quando o tiro sai. Esquiva, surge e mira vazia não batem.
+ * A faixa fica em tempo fixo. Só a camada atual e a seguinte ficam na memória.
  * O loop fecha num número inteiro de compassos.
  */
 
@@ -13,8 +13,6 @@ export type OrganBedSpec = {
     /** A sexta onda: câmara escura no coração, ar claro no pulmão. */
     air: boolean;
 };
-
-const KICK_LEAD = 0.014;
 
 export const HEART_BED: OrganBedSpec = {
     bpm: 135,
@@ -46,6 +44,10 @@ export class OrganBed {
     private echoSend: GainNode | null = null;
     private pre: DelayNode | null = null;
     private echo: DelayNode | null = null;
+    private fxTone: AudioNode | null = null;
+    private fxEcho: AudioNode | null = null;
+    private musicNode: AudioNode | null = null;
+    private fxLive = false;
     private onBar: ((time: number) => void) | null = null;
 
     private decoded: Array<AudioBuffer | null> = [null, null, null, null, null];
@@ -71,6 +73,7 @@ export class OrganBed {
     private voiceGain: GainNode | null = null;
     private kicks: AudioBufferSourceNode[] = [];
     private due: number[] = [];
+    private armed = 0;
 
     constructor(private spec: OrganBedSpec) {
         this.beat0 = 60 / spec.bpm;
@@ -113,12 +116,12 @@ export class OrganBed {
         tone.type = 'lowpass';
         tone.frequency.value = this.spec.air ? 7800 : 3200;
 
-        this.bed.connect(this.verbSend);
         this.verbSend.connect(hp);
         hp.connect(this.pre);
         this.pre.connect(verb);
         verb.connect(tone);
-        tone.connect(music);
+        this.fxTone = tone;
+        this.musicNode = music;
 
         this.echo = ctx.createDelay(1.5);
         this.echo.delayTime.value = this.beat0;
@@ -130,16 +133,14 @@ export class OrganBed {
         echoLp.frequency.value = this.spec.air ? 5200 : 1600;
         const fb = ctx.createGain();
         fb.gain.value = this.spec.air ? 0.26 : 0.32;
-        this.bed.connect(this.echoSend);
         this.echoSend.connect(this.echo);
         this.echo.connect(echoHp);
         echoHp.connect(echoLp);
         echoLp.connect(fb);
         fb.connect(this.echo);
-        echoLp.connect(music);
+        this.fxEcho = echoLp;
 
         this.renderKick();
-        void this.decode(0);
     }
 
     /** O slider da música. O kick não passa pelo compressor, então o volume vem na mão. */
@@ -173,6 +174,7 @@ export class OrganBed {
         else if (next !== this.layerHave) this.swapLayer = next;
         void this.decode(next).then(() => {
             if (next + 1 < this.spec.urls.length) void this.decode(next + 1);
+            this.keepLoaded();
         }).catch(() => {});
     }
 
@@ -190,6 +192,7 @@ export class OrganBed {
         }
         this.running = false;
         this.due.length = 0;
+        this.armed = 0;
         this.stopVoice(this.ctx ? this.ctx.currentTime : 0);
     }
 
@@ -230,8 +233,23 @@ export class OrganBed {
         const now = this.ctx.currentTime;
         while (this.due.length > 1 && this.due[0] < now - 0.05) this.due.shift();
         if (this.due[0] > now + 0.016) return null;
-        this.due.shift();
-        return 'kick';
+        this.armed = this.due.shift() ?? 0;
+        return this.armed ? 'kick' : null;
+    }
+
+    /** O tiro saiu. O kick nasce agora, no mesmo instante do projétil. */
+    strike() {
+        if (!this.ctx || !this.armed) return;
+        this.armed = 0;
+        const when = this.ctx.currentTime;
+        this.kick(when);
+        this.duck(when);
+    }
+
+    /** A batida passou sem tiro: esquiva, surge, ou ninguém na mira. */
+    cancelStrike() {
+        this.armed = 0;
+        if (this.ctx) this.stopKicks(this.ctx.currentTime);
     }
 
     private go() {
@@ -273,8 +291,6 @@ export class OrganBed {
             this.originBeat = beat;
             this.spawn(when, beat, buffer, fade);
         }
-        this.kick(when);
-        this.duck(when);
         if (((beat % 4) + 4) % 4 === 0) this.onBar?.(when);
         this.due.push(when);
         if (this.due.length > 8) this.due.splice(0, this.due.length - 8);
@@ -326,25 +342,18 @@ export class OrganBed {
         } catch { /* já parou */ }
     }
 
-    private ahead(time: number): number {
-        const ctx = this.ctx;
-        if (!ctx) return time;
-        return Math.max(ctx.currentTime + 0.001, time - KICK_LEAD);
-    }
-
     private kick(time: number) {
         const ctx = this.ctx;
         const dest = this.kickGain;
         const buf = this.kickBuf;
         if (!ctx || !dest || !buf) return;
-        const when = this.ahead(time);
         const src = ctx.createBufferSource();
         src.buffer = buf;
         const g = ctx.createGain();
         g.gain.value = this.finale ? 1.05 : 0.92;
         src.connect(g);
         g.connect(dest);
-        try { src.start(when); } catch { /* contexto fechado */ }
+        try { src.start(time); } catch { /* contexto fechado */ }
         this.kicks.push(src);
         if (this.kicks.length > 12) this.kicks.splice(0, this.kicks.length - 12);
     }
@@ -360,7 +369,7 @@ export class OrganBed {
     private duck(time: number) {
         const bed = this.bed;
         if (!bed) return;
-        const at = this.ahead(time);
+        const at = time;
         const depth = this.finale ? (this.spec.air ? 0.62 : 0.55) : 0.84;
         const back = Math.min(0.09, this.beatSec * 0.34);
         const g = bed.gain;
@@ -383,9 +392,42 @@ export class OrganBed {
         const now = ctx.currentTime;
         const wet = this.finale ? (this.spec.air ? 0.34 : 0.3) : 0.0001;
         const slap = this.finale ? (this.spec.air ? 0.18 : 0.16) : 0.0001;
-        this.verbSend.gain.setTargetAtTime(wet, now, 0.25);
-        this.echoSend.gain.setTargetAtTime(slap, now, 0.25);
+        this.setFx(this.finale);
+        if (this.finale) {
+            this.verbSend.gain.setTargetAtTime(wet, now, 0.25);
+            this.echoSend.gain.setTargetAtTime(slap, now, 0.25);
+        }
         this.applyKickBus(0.2);
+    }
+
+    /** A câmara e o eco só entram na onda final. No resto, o grafo fica seco. */
+    private setFx(on: boolean) {
+        const bed = this.bed;
+        const music = this.musicNode;
+        if (!bed || !music || !this.verbSend || !this.echoSend || !this.fxTone || !this.fxEcho) return;
+        if (on === this.fxLive) return;
+        this.fxLive = on;
+        if (on) {
+            bed.connect(this.verbSend);
+            bed.connect(this.echoSend);
+            this.fxTone.connect(music);
+            this.fxEcho.connect(music);
+            return;
+        }
+        try { bed.disconnect(this.verbSend); } catch { /* já solto */ }
+        try { bed.disconnect(this.echoSend); } catch { /* já solto */ }
+        try { this.fxTone.disconnect(music); } catch { /* já solto */ }
+        try { this.fxEcho.disconnect(music); } catch { /* já solto */ }
+    }
+
+    /** A peça inteira são cinco buffers grandes. Fica a que toca e a seguinte. */
+    private keepLoaded() {
+        const keep = new Set<number>([this.layerHave, this.layerWant]);
+        const ahead = Math.max(this.layerHave, this.layerWant) + 1;
+        if (ahead < this.spec.urls.length) keep.add(ahead);
+        for (let i = 0; i < this.decoded.length; i++) {
+            if (!keep.has(i)) this.decoded[i] = null;
+        }
     }
 
     private decode(index: number): Promise<AudioBuffer> {
@@ -400,6 +442,7 @@ export class OrganBed {
             const buffer = await this.ctx.decodeAudioData(raw.slice(0));
             this.decoded[index] = buffer;
             this.beatSec = buffer.duration / this.spec.loopBeats;
+            this.keepLoaded();
             return buffer;
         })();
         this.jobs[index] = job;

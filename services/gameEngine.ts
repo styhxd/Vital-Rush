@@ -3429,13 +3429,21 @@ export class GameEngine {
       if (!this.star) {
       audioManager.armGun(stats.fireRate * this.organ.fireMul, this.organ.fireMul < 0.6);
       const drum = audioManager.takeDrum();
-      if (drum && !this.isDashing && this.waveStartDelay <= 0 && !this.organ.charting()) {
+      const scored = audioManager.organBeatMs() != null;
+      const hold = this.isDashing || this.waveStartDelay > 0 || this.organ.charting() || (scored && this.surgeActive);
+      if (scored && (this.isDashing || this.surgeActive)) audioManager.skipShot();
+      else if (drum && !hold) {
         const target = this.findTarget();
         if (target) {
           this.shoot(target, stats, drum);
-        } else if (this.sessionStats.timePlayed > 30 && this.sessionStats.bulletsFired === 0) {
+        } else {
+          if (scored) audioManager.skipShot();
+          if (this.sessionStats.timePlayed > 30 && this.sessionStats.bulletsFired === 0) {
             achievementManager.track('pacifist', 30);
+          }
         }
+      } else if (drum && scored) {
+        audioManager.skipShot();
       }
       }
       
@@ -4491,6 +4499,7 @@ export class GameEngine {
               });
           }
           audioManager.playHit(); // Som de falha
+          audioManager.skipShot();
           return;
       }
 
@@ -4511,6 +4520,7 @@ export class GameEngine {
           });
       }
       this.sessionStats.bulletsFired += count;
+      audioManager.confirmShot();
       audioManager.playDrum(drum);
       this.player.vel.x -= Math.cos(angle) * 0.5;
       this.player.vel.y -= Math.sin(angle) * 0.5;

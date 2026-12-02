@@ -1982,6 +1982,17 @@ export class AudioManager {
       body.stop(time + dur + 0.03);
   }
 
+  /** O tiro do coração ou do pulmão saiu. O kick acompanha o projétil, não o relógio sozinho. */
+  public confirmShot() {
+      const bed = this.activeBed();
+      if (bed?.driving()) bed.strike();
+  }
+
+  /** A batida veio, mas o tiro não. Esquiva, surge e mira vazia passam em silêncio. */
+  public skipShot() {
+      this.activeBed()?.cancelStrike();
+  }
+
   public playDrum(kind: DrumHit) {
       if (this.heart.driving() || this.lung.driving()) return;
       if (!this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
