@@ -674,25 +674,25 @@ export const Game: React.FC = () => {
       setCheatInput("");
   };
 
-  const launchHeartRun = () => {
+  const launchOrganRun = (organId: 'heart' | 'lung') => {
       if (!canvasRef.current) return;
       audioManager.init();
       const newPatient = generatePatient(true);
       postedRef.current = false;
       setPatient(newPatient);
-      const jump = organStart('heart');
+      const jump = organStart(organId);
       intermissionRef.current = false;
       passageRef.current = false;
       setPassage(false);
       setOutcomeBeat(null);
-      const heartStats = { ...INITIAL_STATS };
-      const engine = new GameEngine(canvasRef.current, heartStats, newPatient, difficulty, colors);
-      engine.organ.id = 'heart';
+      const organStats = { ...INITIAL_STATS };
+      const engine = new GameEngine(canvasRef.current, organStats, newPatient, difficulty, colors);
+      engine.organ.id = organId;
       engine.particles = engine.particles.filter((p) => p.id !== 'bg');
       engine.setLanguage(language);
       paintLook(engine);
       engineRef.current = engine;
-      setStats(heartStats);
+      setStats(organStats);
       setUpgrades(UPGRADES.map((u) => ({ ...u })));
       engine.startWave(jump);
       setUiData({
@@ -711,13 +711,13 @@ export const Game: React.FC = () => {
           adrenaline: false,
           adrenalineLeft: ADRENALINE_MAX_DURATION,
           lives: INITIAL_LIVES,
-          organId: 'heart',
+          organId,
           star: false,
       });
       setWaveDeck(false);
       setGameState(GameState.PLAYING);
       setIsPaused(false);
-      audioManager.beginHeartPiece();
+      audioManager.beginOrganPiece(organId);
       audioManager.startGameMusic();
       setCheatInput("");
   };
@@ -740,9 +740,9 @@ export const Game: React.FC = () => {
           audioManager.playPowerUp();
           return;
       }
-      if (code === 'coracao') {
+      if (code === 'coracao' || code === 'pulmao') {
           setCheatInput("");
-          launchHeartRun();
+          launchOrganRun(code === 'pulmao' ? 'lung' : 'heart');
       }
   }
 

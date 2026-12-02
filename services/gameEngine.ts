@@ -12,7 +12,7 @@
  */
 
 import { Entity, EntityType, Vector2, PlayerStats, WaveConfig, PatientProfile, Difficulty, ViralStrain, ThemePalette, Language } from '../types';
-import { COLORS_PLATINUM, CANVAS_WIDTH, CANVAS_HEIGHT, WAVES, DIFFICULTY_MODIFIERS, INITIAL_LIVES, ADRENALINE_MAX_DURATION, TEXTS } from '../constants';
+import { COLORS_PLATINUM, CANVAS_WIDTH, CANVAS_HEIGHT, WAVES, DIFFICULTY_MODIFIERS, INITIAL_LIVES, ADRENALINE_MAX_DURATION, TEXTS, SHOT_INTERVAL_MS } from '../constants';
 import { audioManager, type DrumHit } from './audioManager';
 import { COIN_BEAT_MS, showerPlan } from './coinFeel';
 import { buzz, hum } from './haptics';
@@ -4507,7 +4507,7 @@ export class GameEngine {
               pos: { ...this.player.pos },
               vel: { x: Math.cos(a) * stats.bulletSpeed, y: Math.sin(a) * stats.bulletSpeed },
               radius: 5, health: 1, maxHealth: 1, color: this.colors.ANTIBODY,
-              damage: stats.damage, active: true, ttl: 120 
+              damage: stats.damage * ((audioManager.organBeatMs() ?? SHOT_INTERVAL_MS) / SHOT_INTERVAL_MS), active: true, ttl: 120 
           });
       }
       this.sessionStats.bulletsFired += count;

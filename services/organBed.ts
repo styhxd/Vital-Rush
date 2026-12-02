@@ -1,25 +1,43 @@
 /**
- * O coração em arquivo. Cinco mixes da mesma peça, a 135 BPM.
- * O relógio é o do áudio: um tiro por batida, o kick no mesmo instante.
- * Se a cadência muda, a peça inteira muda de tempo no tempo seguinte.
- * O loop tem 72 compassos (288 batidas, 128s). A cauda depois disso fica de fora,
- * senão o tempo forte escorrega a cada volta.
+ * A faixa do órgão em arquivo. O relógio é o do áudio: um tiro por batida.
+ * O tempo não muda. Powerup, oxigênio e o pulso da sala não esticam a música.
+ * O kick sai um pouco antes do tempo escrito, porque o tiro aparece no quadro
+ * anterior, e sai seco, fora do compressor, senão o ataque chega atrasado.
+ * O loop fecha num número inteiro de compassos.
  */
 
-import { SHOT_BPM } from '../constants';
+export type OrganBedSpec = {
+    bpm: number;
+    loopBeats: number;
+    urls: string[];
+    /** A sexta onda: câmara escura no coração, ar claro no pulmão. */
+    air: boolean;
+};
 
-const BEAT_SEC = 60 / SHOT_BPM;
-const LOOP_BEATS = 288;
+const KICK_LEAD = 0.014;
 
-const URLS = [1, 2, 3, 4, 5].map(
-    (n) => new URL(`../src/assets/music/heart/nivel-0${n}.wav`, import.meta.url).href,
-);
+export const HEART_BED: OrganBedSpec = {
+    bpm: 135,
+    loopBeats: 288,
+    urls: [1, 2, 3, 4, 5].map(
+        (n) => new URL(`../src/assets/music/heart/nivel-0${n}.wav`, import.meta.url).href,
+    ),
+    air: false,
+};
 
-export class HeartBed {
+export const LUNG_BED: OrganBedSpec = {
+    bpm: 136,
+    loopBeats: 340,
+    urls: [1, 2, 3, 4, 5].map(
+        (n) => new URL(`../src/assets/music/lung/nivel-0${n}.wav`, import.meta.url).href,
+    ),
+    air: true,
+};
+
+export class OrganBed {
     failed = false;
 
     private ctx: AudioContext | null = null;
-    private music: GainNode | null = null;
     private bed: GainNode | null = null;
     private trim: GainNode | null = null;
     private kickGain: GainNode | null = null;
@@ -37,9 +55,9 @@ export class HeartBed {
     private layerHave = 0;
     private swapLayer: number | null = null;
     private finale = false;
-    private pending = 1;
-    private rate = 1;
-    private beatSec = 60 / SHOT_BPM;
+    private musicLevel = 1;
+    private readonly beat0: number;
+    private beatSec: number;
     private origin = 0;
     private originBeat = 0;
     private nextBeat = 0;
@@ -54,10 +72,18 @@ export class HeartBed {
     private kicks: AudioBufferSourceNode[] = [];
     private due: number[] = [];
 
-    attach(ctx: AudioContext, music: GainNode, onBar: (time: number) => void) {
+    constructor(private spec: OrganBedSpec) {
+        this.beat0 = 60 / spec.bpm;
+        this.beatSec = this.beat0;
+    }
+
+    beatMs(): number {
+        return this.beatSec * 1000;
+    }
+
+    attach(ctx: AudioContext, music: GainNode, master: GainNode, onBar: (time: number) => void) {
         if (this.ctx) return;
         this.ctx = ctx;
-        this.music = music;
         this.onBar = onBar;
 
         this.bed = ctx.createGain();
@@ -68,8 +94,8 @@ export class HeartBed {
         this.trim.connect(music);
 
         this.kickGain = ctx.createGain();
-        this.kickGain.gain.value = 0.8;
-        this.kickGain.connect(music);
+        this.kickGain.gain.value = 0.62;
+        this.kickGain.connect(master);
 
         this.verbSend = ctx.createGain();
         this.verbSend.gain.value = 0.0001;
@@ -78,14 +104,14 @@ export class HeartBed {
 
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.value = 180;
+        hp.frequency.value = this.spec.air ? 520 : 180;
         this.pre = ctx.createDelay(1);
-        this.pre.delayTime.value = BEAT_SEC / 4;
+        this.pre.delayTime.value = this.beat0 / (this.spec.air ? 8 : 4);
         const verb = ctx.createConvolver();
         verb.buffer = this.chamber(ctx);
         const tone = ctx.createBiquadFilter();
         tone.type = 'lowpass';
-        tone.frequency.value = 3200;
+        tone.frequency.value = this.spec.air ? 7800 : 3200;
 
         this.bed.connect(this.verbSend);
         this.verbSend.connect(hp);
@@ -95,15 +121,15 @@ export class HeartBed {
         tone.connect(music);
 
         this.echo = ctx.createDelay(1.5);
-        this.echo.delayTime.value = BEAT_SEC;
+        this.echo.delayTime.value = this.beat0;
         const echoHp = ctx.createBiquadFilter();
         echoHp.type = 'highpass';
-        echoHp.frequency.value = 160;
+        echoHp.frequency.value = this.spec.air ? 420 : 160;
         const echoLp = ctx.createBiquadFilter();
         echoLp.type = 'lowpass';
-        echoLp.frequency.value = 1600;
+        echoLp.frequency.value = this.spec.air ? 5200 : 1600;
         const fb = ctx.createGain();
-        fb.gain.value = 0.32;
+        fb.gain.value = this.spec.air ? 0.26 : 0.32;
         this.bed.connect(this.echoSend);
         this.echoSend.connect(this.echo);
         this.echo.connect(echoHp);
@@ -112,11 +138,16 @@ export class HeartBed {
         fb.connect(this.echo);
         echoLp.connect(music);
 
-        void this.renderKick().then((buf) => { this.kickBuf = buf; });
+        this.renderKick();
         void this.decode(0);
     }
 
-    /** Primeira onda do órgão. A peça começa do zero. */
+    /** O slider da música. O kick não passa pelo compressor, então o volume vem na mão. */
+    setLevel(music: number) {
+        this.musicLevel = music;
+        this.applyKickBus(0.05);
+    }
+
     prepareEntry() {
         this.resumeBeat = 0;
         this.fresh = true;
@@ -131,7 +162,6 @@ export class HeartBed {
         this.prepareEntry();
     }
 
-    /** Fase 0..4 usa o arquivo. A sexta onda repete a quinta, molhada. */
     setLayer(index: number, finale: boolean) {
         const next = Math.max(0, Math.min(4, index | 0));
         if (finale !== this.finale) {
@@ -142,16 +172,8 @@ export class HeartBed {
         if (!this.running) this.layerHave = next;
         else if (next !== this.layerHave) this.swapLayer = next;
         void this.decode(next).then(() => {
-            if (next + 1 < URLS.length) void this.decode(next + 1);
+            if (next + 1 < this.spec.urls.length) void this.decode(next + 1);
         }).catch(() => {});
-    }
-
-    /** O intervalo do tiro, em ms. O tempo novo entra na batida seguinte. */
-    setInterval(ms: number) {
-        const span = Math.max(0.05, ms / 1000);
-        const rate = this.beatSec / span;
-        if (Math.abs(rate - this.pending) < 0.0008) return;
-        this.pending = Math.max(0.5, Math.min(8, rate));
     }
 
     driving(): boolean {
@@ -163,7 +185,7 @@ export class HeartBed {
         this.token++;
         if (this.running && this.ctx) {
             const now = this.ctx.currentTime;
-            this.resumeBeat = this.originBeat + (now - this.origin) * this.rate / this.beatSec;
+            this.resumeBeat = this.originBeat + (now - this.origin) / this.beatSec;
             this.fresh = false;
         }
         this.running = false;
@@ -172,7 +194,7 @@ export class HeartBed {
     }
 
     start() {
-        if (!this.ctx || !this.music) return;
+        if (!this.ctx || !this.bed) return;
         this.want = true;
         const token = ++this.token;
         const layer = this.layerWant;
@@ -190,7 +212,7 @@ export class HeartBed {
         if (!this.running || !this.ctx) return;
         const now = this.ctx.currentTime;
         if (this.nextTime < now - 0.03) {
-            const beatNow = this.originBeat + (now - this.origin) * this.rate / this.beatSec;
+            const beatNow = this.originBeat + (now - this.origin) / this.beatSec;
             this.nextBeat = Math.ceil(beatNow - 0.0001);
             this.nextTime = this.timeOf(this.nextBeat);
             this.due.length = 0;
@@ -218,7 +240,6 @@ export class HeartBed {
         const when = ctx.currentTime + 0.04;
         const beat = this.fresh ? 0 : Math.ceil(this.resumeBeat - 1e-4);
         this.fresh = false;
-        this.rate = this.pending;
         this.origin = when;
         this.originBeat = beat;
         this.nextBeat = beat;
@@ -229,7 +250,7 @@ export class HeartBed {
     }
 
     private timeOf(beat: number): number {
-        return this.origin + (beat - this.originBeat) * this.beatSec / this.rate;
+        return this.origin + (beat - this.originBeat) * this.beatSec;
     }
 
     private commit(time: number, beat: number) {
@@ -240,19 +261,17 @@ export class HeartBed {
         const ready = this.decoded[wanted];
         const layer = ready ? wanted : this.layerHave;
         const buffer = this.decoded[layer];
-        const rateChanged = Math.abs(this.pending - this.rate) > 0.0015;
-        const layerChanged = !!ready && this.swapLayer !== null && layer !== this.layerHave;
-        const wrapped = ((beat % LOOP_BEATS) + LOOP_BEATS) % LOOP_BEATS;
+        const loopBeats = this.spec.loopBeats;
+        const wrapped = ((beat % loopBeats) + loopBeats) % loopBeats;
         const loopEdge = wrapped === 0 && this.voice !== null && beat !== this.originBeat;
-        if (buffer && (!this.voice || rateChanged || layerChanged || loopEdge)) {
+        const layerChanged = !!ready && this.swapLayer !== null && layer !== this.layerHave;
+        if (buffer && (!this.voice || layerChanged || loopEdge)) {
             const fade = !this.voice ? 0.02 : layerChanged ? 0.09 : 0.012;
             if (layerChanged || this.swapLayer === null || layer === wanted) this.swapLayer = null;
             this.layerHave = layer;
             this.origin = when;
             this.originBeat = beat;
-            this.rate = this.pending;
-            this.tune(when, this.rate);
-            this.spawn(when, beat, this.rate, buffer, fade);
+            this.spawn(when, beat, buffer, fade);
         }
         this.kick(when);
         this.duck(when);
@@ -261,7 +280,7 @@ export class HeartBed {
         if (this.due.length > 8) this.due.splice(0, this.due.length - 8);
     }
 
-    private spawn(time: number, beat: number, rate: number, buffer: AudioBuffer, fade: number) {
+    private spawn(time: number, beat: number, buffer: AudioBuffer, fade: number) {
         const ctx = this.ctx;
         const bed = this.bed;
         if (!ctx || !bed) return;
@@ -269,9 +288,9 @@ export class HeartBed {
         const gain = ctx.createGain();
         src.buffer = buffer;
         src.loop = true;
-        src.playbackRate.value = rate;
-        src.playbackRate.setValueAtTime(rate, time);
-        const wrapped = ((beat % LOOP_BEATS) + LOOP_BEATS) % LOOP_BEATS;
+        src.playbackRate.value = 1;
+        const loopBeats = this.spec.loopBeats;
+        const wrapped = ((beat % loopBeats) + loopBeats) % loopBeats;
         const offset = Math.min(Math.max(0, buffer.duration - 0.001), wrapped * this.beatSec);
         gain.gain.setValueAtTime(0.0001, time);
         gain.gain.linearRampToValueAtTime(1, time + fade);
@@ -307,18 +326,25 @@ export class HeartBed {
         } catch { /* já parou */ }
     }
 
+    private ahead(time: number): number {
+        const ctx = this.ctx;
+        if (!ctx) return time;
+        return Math.max(ctx.currentTime + 0.001, time - KICK_LEAD);
+    }
+
     private kick(time: number) {
         const ctx = this.ctx;
         const dest = this.kickGain;
         const buf = this.kickBuf;
         if (!ctx || !dest || !buf) return;
+        const when = this.ahead(time);
         const src = ctx.createBufferSource();
         src.buffer = buf;
         const g = ctx.createGain();
-        g.gain.value = this.finale ? 1.12 : 0.9;
+        g.gain.value = this.finale ? 1.05 : 0.92;
         src.connect(g);
         g.connect(dest);
-        try { src.start(time); } catch { /* contexto fechado */ }
+        try { src.start(when); } catch { /* contexto fechado */ }
         this.kicks.push(src);
         if (this.kicks.length > 12) this.kicks.splice(0, this.kicks.length - 12);
     }
@@ -334,31 +360,32 @@ export class HeartBed {
     private duck(time: number) {
         const bed = this.bed;
         if (!bed) return;
-        const span = this.beatSec / this.rate;
-        const depth = this.finale ? 0.55 : 0.78;
-        const back = Math.min(0.11, span * 0.4);
+        const at = this.ahead(time);
+        const depth = this.finale ? (this.spec.air ? 0.62 : 0.55) : 0.84;
+        const back = Math.min(0.09, this.beatSec * 0.34);
         const g = bed.gain;
-        g.setValueAtTime(1, time);
-        g.linearRampToValueAtTime(depth, time + 0.014);
-        g.linearRampToValueAtTime(1, time + 0.014 + back);
+        g.setValueAtTime(1, at);
+        g.linearRampToValueAtTime(depth, at + 0.008);
+        g.linearRampToValueAtTime(1, at + 0.008 + back);
     }
 
-    private tune(time: number, rate: number) {
-        const beat = this.beatSec / Math.max(0.25, rate);
-        if (this.pre) this.pre.delayTime.setValueAtTime(Math.min(0.9, beat / 4), time);
-        if (this.echo) this.echo.delayTime.setValueAtTime(Math.min(1.4, beat), time);
+    private applyKickBus(seconds: number) {
+        const ctx = this.ctx;
+        const node = this.kickGain;
+        if (!ctx || !node) return;
+        const base = this.finale ? (this.spec.air ? 0.7 : 0.74) : 0.62;
+        node.gain.setTargetAtTime(this.musicLevel * base, ctx.currentTime, seconds);
     }
 
     private applyFinale() {
         const ctx = this.ctx;
-        if (!ctx || !this.verbSend || !this.echoSend || !this.kickGain) return;
+        if (!ctx || !this.verbSend || !this.echoSend) return;
         const now = ctx.currentTime;
-        const wet = this.finale ? 0.3 : 0.0001;
-        const slap = this.finale ? 0.16 : 0.0001;
-        const kick = this.finale ? 0.96 : 0.8;
+        const wet = this.finale ? (this.spec.air ? 0.34 : 0.3) : 0.0001;
+        const slap = this.finale ? (this.spec.air ? 0.18 : 0.16) : 0.0001;
         this.verbSend.gain.setTargetAtTime(wet, now, 0.25);
         this.echoSend.gain.setTargetAtTime(slap, now, 0.25);
-        this.kickGain.gain.setTargetAtTime(kick, now, 0.2);
+        this.applyKickBus(0.2);
     }
 
     private decode(index: number): Promise<AudioBuffer> {
@@ -367,12 +394,12 @@ export class HeartBed {
         const pending = this.jobs[index];
         if (pending) return pending;
         const job = (async () => {
-            const res = await fetch(URLS[index]);
-            if (!res.ok || !this.ctx) throw new Error('heart bed');
+            const res = await fetch(this.spec.urls[index]);
+            if (!res.ok || !this.ctx) throw new Error('organ bed');
             const raw = await res.arrayBuffer();
             const buffer = await this.ctx.decodeAudioData(raw.slice(0));
             this.decoded[index] = buffer;
-            this.beatSec = buffer.duration / LOOP_BEATS;
+            this.beatSec = buffer.duration / this.spec.loopBeats;
             return buffer;
         })();
         this.jobs[index] = job;
@@ -382,9 +409,12 @@ export class HeartBed {
 
     private chamber(ctx: BaseAudioContext): AudioBuffer {
         const sr = ctx.sampleRate;
-        const len = Math.floor(sr * 2.6);
+        const seconds = this.spec.air ? 3.2 : 2.6;
+        const len = Math.floor(sr * seconds);
         const impulse = ctx.createBuffer(2, len, sr);
-        const coef = 1 - Math.exp((-2 * Math.PI * 1300) / sr);
+        const cutoff = this.spec.air ? 2400 : 1300;
+        const coef = 1 - Math.exp((-2 * Math.PI * cutoff) / sr);
+        const tilt = this.spec.air ? 1.7 : 2.45;
         for (let ch = 0; ch < 2; ch++) {
             const data = impulse.getChannelData(ch);
             let low = 0;
@@ -392,63 +422,43 @@ export class HeartBed {
                 const noise = Math.random() * 2 - 1;
                 low += (noise - low) * coef;
                 const t = i / len;
-                data[i] = low * Math.pow(1 - t, 2.45) * (ch === 0 ? 1 : 0.9);
+                const air = this.spec.air ? noise * 0.35 + low * 0.65 : low;
+                data[i] = air * Math.pow(1 - t, tilt) * (ch === 0 ? 1 : 0.92);
             }
-            for (const tap of [0.013, 0.027, 0.043]) {
+            const taps = this.spec.air ? [0.011, 0.023, 0.041, 0.067] : [0.013, 0.027, 0.043];
+            for (const tap of taps) {
                 const i = Math.floor(tap * sr * (ch === 0 ? 1 : 1.07));
-                if (i > 0 && i < len) data[i] += 0.45;
+                if (i > 0 && i < len) data[i] += this.spec.air ? 0.28 : 0.45;
             }
         }
         return impulse;
     }
 
-    private renderKick(): Promise<AudioBuffer> {
+    /** O pico está na primeira amostra. Um seno que nasce em zero soa atrasado. */
+    private renderKick() {
+        const ctx = this.ctx;
+        if (!ctx) return;
         const sr = 44100;
-        const dur = 0.12;
-        const offline = new OfflineAudioContext(1, Math.ceil(sr * dur), sr);
-        const osc = offline.createOscillator();
-        const body = offline.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(172, 0);
-        osc.frequency.exponentialRampToValueAtTime(47, 0.048);
-        body.gain.setValueAtTime(0.86, 0);
-        body.gain.exponentialRampToValueAtTime(0.001, 0.11);
-        osc.connect(body);
-
-        const clickLen = Math.floor(sr * 0.008);
-        const noise = offline.createBuffer(1, clickLen, sr);
-        const samples = noise.getChannelData(0);
-        for (let i = 0; i < clickLen; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / clickLen);
-        const click = offline.createBufferSource();
-        click.buffer = noise;
-        const clickHp = offline.createBiquadFilter();
-        clickHp.type = 'highpass';
-        clickHp.frequency.value = 1400;
-        const clickG = offline.createGain();
-        clickG.gain.setValueAtTime(0.42, 0);
-        clickG.gain.exponentialRampToValueAtTime(0.001, 0.012);
-        click.connect(clickHp);
-        clickHp.connect(clickG);
-
-        const sub = offline.createOscillator();
-        const subG = offline.createGain();
-        sub.type = 'sine';
-        sub.frequency.setValueAtTime(54, 0);
-        subG.gain.setValueAtTime(0.34, 0);
-        subG.gain.exponentialRampToValueAtTime(0.001, 0.09);
-        sub.connect(subG);
-
-        const out = offline.createGain();
-        out.gain.value = 0.92;
-        body.connect(out);
-        clickG.connect(out);
-        subG.connect(out);
-        out.connect(offline.destination);
-        osc.start(0);
-        sub.start(0);
-        click.start(0);
-        osc.stop(dur);
-        sub.stop(dur);
-        return offline.startRendering();
+        const n = Math.floor(sr * 0.1);
+        const buf = ctx.createBuffer(1, n, sr);
+        const out = buf.getChannelData(0);
+        const raw = new Float32Array(n);
+        let phase = Math.PI / 2;
+        let peak = 0;
+        for (let i = 0; i < n; i++) {
+            const t = i / sr;
+            const body = Math.sin(phase) * Math.exp(-t / 0.036);
+            const f = 46 + 150 * Math.exp(-t / 0.016);
+            phase += (2 * Math.PI * f) / sr;
+            const sub = Math.sin(Math.PI / 2 + 2 * Math.PI * 50 * t) * Math.exp(-t / 0.05);
+            const clickT = 0.0022;
+            const click = t < clickT ? (Math.random() * 2 - 1) * (1 - t / clickT) ** 1.3 : 0;
+            const s = body * 0.7 + sub * 0.36 + click * 0.95;
+            raw[i] = s;
+            if (Math.abs(s) > peak) peak = Math.abs(s);
+        }
+        const g = peak > 0 ? 0.94 / peak : 1;
+        for (let i = 0; i < n; i++) out[i] = raw[i] * g;
+        this.kickBuf = buf;
     }
 }

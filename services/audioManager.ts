@@ -13,7 +13,7 @@
 import type { OrganId } from '../types';
 import { flushCoin, latchCoin, scheduleCadence, scheduleCoinTick, type CoinVoice } from './coinFeel';
 import { scheduleHurt, scheduleHurtClear, type HurtGrade } from './hurtFeel';
-import { HeartBed } from './heartBed';
+import { HEART_BED, LUNG_BED, OrganBed } from './organBed';
 import { STAR_STEPS, playStarDown, playStarFanfare, playStarKill, playStarStep, starBpm } from './starMusic';
 
 export type DrumHit = 'kick' | 'snare' | 'hat' | 'tom';
@@ -35,7 +35,7 @@ const SCORES: Record<OrganId | 'menu', Score> = {
     molar: { bpm: 118, root: 82.41, scale: MINOR, chords: [0, 3, 4, 5], color: 'glass' },
     liver: { bpm: 78, root: 77.78, scale: PHRYGIAN, chords: [0, 1, 3, 0], color: 'murk' },
     heart: { bpm: 135, root: 110, scale: MINOR, chords: [0, 5, 2, 6], color: 'thump' },
-    lung: { bpm: 104, root: 73.42, scale: DORIAN, chords: [0, 3, 4, 0], color: 'air' },
+    lung: { bpm: 136, root: 73.42, scale: DORIAN, chords: [0, 3, 4, 0], color: 'air' },
     brain: { bpm: 100, root: 61.74, scale: MINOR, chords: [0, 5, 3, 6], color: 'spark' },
     menu: { bpm: 96, root: 65.41, scale: MAJOR, chords: [0, 4, 5, 3], color: 'warm' },
 };
@@ -161,7 +161,21 @@ export class AudioManager {
   private ear = { x: 960, y: 540 };
   private shotDue = 0;
   private drive: Float32Array | null = null;
-  private heart = new HeartBed();
+  private heart = new OrganBed(HEART_BED);
+  private lung = new OrganBed(LUNG_BED);
+
+  private activeBed(): OrganBed | null {
+      if (this.organ === 'heart') return this.heart;
+      if (this.organ === 'lung') return this.lung;
+      return null;
+  }
+
+  /** O intervalo real do tiro enquanto a faixa do órgão está no comando. */
+  public organBeatMs(): number | null {
+      const bed = this.activeBed();
+      if (!bed || bed.failed) return null;
+      return bed.beatMs();
+  }
 
   constructor() {}
 
@@ -238,7 +252,8 @@ export class AudioManager {
     
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
-    this.heart.attach(this.ctx, this.musicGain, (time) => { this.lubAt = time; });
+    this.heart.attach(this.ctx, this.musicGain, this.masterGain, (time) => { this.lubAt = time; });
+    this.lung.attach(this.ctx, this.musicGain, this.masterGain, () => {});
     this.buildMenuChain();
     const listener = this.ctx.listener;
     if (listener.positionX) {
@@ -673,6 +688,8 @@ export class AudioManager {
     this.masterGain.gain.setValueAtTime(master, now);
     this.musicGain.gain.setValueAtTime(music, now);
     this.sfxGain.gain.setValueAtTime(sfx, now);
+    this.heart.setLevel(music);
+    this.lung.setLevel(music);
     this.applyCoinLevel(now);
     this.applyMenuLevel(now);
   }
@@ -709,6 +726,7 @@ export class AudioManager {
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       if (this.starOn) return;
       this.heart.hold();
+      this.lung.hold();
       this.starHeld = false;
       this.starOn = true;
       this.starStep = 0;
@@ -823,7 +841,7 @@ export class AudioManager {
       this.starBus.gain.linearRampToValueAtTime(0.0001, seam + 0.08);
       this.applyCoinLevel(now);
       if (!handoff || !this.musicBed) return;
-      if (this.organ === 'heart' && !this.heart.failed) this.heart.start();
+      if (this.activeBed() && !this.activeBed()!.failed) this.activeBed()!.start();
       if (this.sfxGain) playStarDown(this.ctx, this.sfxGain, Math.max(now, seam - 0.06));
       this.starWarm = seam + 0.5;
       this.currentTrack = 'GAME';
@@ -1086,31 +1104,36 @@ export class AudioManager {
       conv.connect(this.compressor);
   }
 
-  /** Uma run nova no coração começa no primeiro tempo, mesmo se a anterior morreu no meio da faixa. */
-  public beginHeartPiece() {
-      if (this.currentTrack === 'GAME' && this.organ === 'heart') {
-          this.heart.hold();
-          this.heart.prepareEntry();
-          this.heart.start();
+  /** Uma run nova no órgão começa no primeiro tempo, mesmo se a anterior morreu no meio da faixa. */
+  public beginOrganPiece(organ: 'heart' | 'lung') {
+      const bed = organ === 'heart' ? this.heart : this.lung;
+      const other = organ === 'heart' ? this.lung : this.heart;
+      other.leave();
+      if (this.currentTrack === 'GAME' && this.organ === organ) {
+          bed.hold();
+          bed.prepareEntry();
+          bed.start();
           return;
       }
-      this.heart.prepareEntry();
+      bed.prepareEntry();
   }
 
   public setScene(organ: OrganId, local: number, boss: boolean) {
+      const scored = organ === 'heart' ? this.heart : organ === 'lung' ? this.lung : null;
       if (organ !== 'heart') this.heart.leave();
-      else {
-          if (local === 0 && this.organ !== 'heart') this.heart.prepareEntry();
-          this.heart.setLayer(local, boss || local >= 5);
+      if (organ !== 'lung') this.lung.leave();
+      if (scored) {
+          if (local === 0 && this.organ !== organ) scored.prepareEntry();
+          scored.setLayer(local, boss || local >= 5);
       }
       if (organ !== this.organ) this.lockedEvery = 0;
       this.organ = organ;
       this.layer = boss ? 6 : Math.min(6, local + 2);
       this.boss = boss;
       if (this.reverbSend && this.ctx) {
-          const wet = organ === 'heart'
+          const wet = scored
               ? 0.06
-              : boss ? 0.5 : organ === 'brain' ? 0.28 : organ === 'lung' ? 0.22 : 0.12;
+              : boss ? 0.5 : organ === 'brain' ? 0.28 : 0.12;
           this.reverbSend.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.4);
       }
   }
@@ -1497,6 +1520,7 @@ export class AudioManager {
     this.currentTrack = 'NONE';
     this.lubAt = -1;
     this.heart.hold();
+    this.lung.hold();
     this.grid = [];
     if (this.timerID !== null) {
         window.clearTimeout(this.timerID);
@@ -1731,7 +1755,7 @@ export class AudioManager {
       this.rapid = false;
       this.grid = [];
       this.nextNoteTime = this.ctx.currentTime + 0.1;
-      if (track === 'GAME' && this.organ === 'heart') this.heart.start();
+      if (track === 'GAME') this.activeBed()?.start();
       this.scheduler();
   }
 
@@ -1775,8 +1799,9 @@ export class AudioManager {
           this.timerID = window.setTimeout(() => this.scheduler(), 25);
           return;
       }
-      if (this.currentTrack === 'GAME' && this.organ === 'heart' && !this.heart.failed) {
-          try { this.heart.pump(); } catch { /* a batida seguinte recoloca o relógio */ }
+      const bed = this.currentTrack === 'GAME' ? this.activeBed() : null;
+      if (bed && !bed.failed) {
+          try { bed.pump(); } catch { /* a batida seguinte recoloca o relógio */ }
           this.timerID = window.setTimeout(() => this.scheduler(), 25);
           return;
       }
@@ -1817,9 +1842,9 @@ export class AudioManager {
   }
 
   public armGun(intervalMs: number, rapid = false) {
-      if (this.organ === 'heart' && !this.heart.failed) {
-          this.fireMs = intervalMs;
-          this.heart.setInterval(intervalMs);
+      const scored = this.activeBed();
+      if (scored && !scored.failed) {
+          this.fireMs = scored.beatMs();
           return;
       }
       const musicMs = Math.max(140, rapid ? intervalMs * 2 : intervalMs);
@@ -1855,9 +1880,10 @@ export class AudioManager {
   }
 
   public takeDrum(): DrumHit | null {
-      if (this.organ === 'heart' && !this.heart.failed) {
-          if (!this.heart.driving()) return null;
-          return this.heart.take();
+      const scored = this.activeBed();
+      if (scored && !scored.failed) {
+          if (!scored.driving()) return null;
+          return scored.take();
       }
       if (!this.ctx || this.currentTrack !== 'GAME' || this.grid.length === 0) return this.takeFallback();
       const now = this.ctx.currentTime;
@@ -1957,7 +1983,7 @@ export class AudioManager {
   }
 
   public playDrum(kind: DrumHit) {
-      if (this.heart.driving()) return;
+      if (this.heart.driving() || this.lung.driving()) return;
       if (!this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
       const t = this.ctx.currentTime;
       const dest = this.musicGain;
