@@ -190,6 +190,8 @@ export class AudioManager {
 
     const AudioContextClass = (window.AudioContext || (window as any).webkitAudioContext);
     this.ctx = new AudioContextClass({ latencyHint: 'interactive' });
+    // O tema do menu sai na frente dos órgãos. É o que está na tela agora.
+    void this.loadMenuBuffer();
 
     this.masterGain = this.ctx.createGain();
     this.musicGain = this.ctx.createGain();
@@ -273,7 +275,6 @@ export class AudioManager {
     try {
         await this.bakeSounds();
         this.updateVolumes();
-        void this.loadMenuBuffer();
         // Tenta iniciar imediatamente
         if (this.ctx.state === 'suspended') {
             await this.ctx.resume().catch(() => {});
@@ -1609,18 +1610,33 @@ export class AudioManager {
     this.menuDuck.gain.setTargetAtTime(duck, now, glide);
   }
 
+  private organsWarmed = false;
+
+  /** Os órgãos esperam o arquivo do menu. O tiro deles não depende disso. */
+  private warmOrgans() {
+    if (this.organsWarmed) return;
+    this.organsWarmed = true;
+    this.heart.prime();
+    this.lung.prime();
+  }
+
   private loadMenuBuffer(): Promise<void> {
     if (this.menuBuffer) return Promise.resolve();
     if (this.menuLoad) return this.menuLoad;
     const run = (async () => {
-        const res = await fetch(MENU_BED_URL);
+        const res = await fetch(MENU_BED_URL, { priority: 'high' });
         if (!res.ok) throw new Error('menu bed');
         const raw = await res.arrayBuffer();
+        this.warmOrgans();
         if (!this.ctx) throw new Error('menu bed');
-        this.menuBuffer = await this.ctx.decodeAudioData(raw);
+        const buffer = await this.ctx.decodeAudioData(raw);
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+        if (!this.ctx) throw new Error('menu bed');
+        this.menuBuffer = buffer;
     })();
     this.menuLoad = run.then(() => undefined, () => {
         this.menuLoad = null;
+        this.warmOrgans();
     });
     return this.menuLoad;
   }
@@ -1689,7 +1705,11 @@ export class AudioManager {
 
     const token = this.menuToken;
     const nextAt = startAt + dur - overlap;
-    const wait = Math.max(40, (nextAt - ctx.currentTime - 0.45) * 1000);
+    // A emenda é marcada no meio da faixa. Sobram dezenas de segundos se a
+    // página soluçar; o start em si continua no relógio do áudio.
+    const remain = Math.max(0, nextAt - ctx.currentTime);
+    const lead = Math.max(6, remain * 0.5);
+    const wait = Math.max(40, (remain - lead) * 1000);
     window.clearTimeout(this.menuTimer);
     this.menuTimer = window.setTimeout(() => {
         if (token !== this.menuToken || !this.menuWanted || !this.ctx) return;

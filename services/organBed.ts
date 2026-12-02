@@ -89,7 +89,6 @@ export class OrganBed {
         if (this.ctx) return;
         this.ctx = ctx;
         this.onBar = onBar;
-        this.prime();
 
         this.bed = ctx.createGain();
         this.bed.gain.value = 1;
