@@ -89,6 +89,7 @@ export class OrganBed {
         if (this.ctx) return;
         this.ctx = ctx;
         this.onBar = onBar;
+        this.prime();
 
         this.bed = ctx.createGain();
         this.bed.gain.value = 1;
@@ -142,7 +143,6 @@ export class OrganBed {
         this.fxEcho = echoLp;
 
         this.renderKick();
-        this.prime();
     }
 
     /** Baixa e converte a primeira camada em segundo plano, sem segurar o jogo. */
@@ -180,9 +180,23 @@ export class OrganBed {
         if (!this.running) this.layerHave = next;
         else if (next !== this.layerHave) this.swapLayer = next;
         void this.decode(next).then(() => {
-            if (next + 1 < this.spec.urls.length) void this.decode(next + 1);
             this.keepLoaded();
+            this.prefetch(next + 1);
         }).catch(() => {});
+    }
+
+    /** A camada seguinte espera a abertura passar. A onda dura bem mais que isso. */
+    private prefetch(index: number) {
+        if (index < 0 || index >= this.spec.urls.length) return;
+        const run = () => {
+            if (!this.want && !this.running) return;
+            void this.decode(index).catch(() => {});
+        };
+        window.setTimeout(() => {
+            const idle = window.requestIdleCallback;
+            if (typeof idle === 'function') idle(() => run(), { timeout: 5000 });
+            else run();
+        }, 3000);
     }
 
     driving(): boolean {
@@ -192,6 +206,10 @@ export class OrganBed {
     hold() {
         this.want = false;
         this.token++;
+        if (focusedBed === this) {
+            focusedBed = null;
+            pokeDecode();
+        }
         if (this.running && this.ctx) {
             const now = this.ctx.currentTime;
             this.resumeBeat = this.originBeat + (now - this.origin) / this.beatSec;
@@ -206,6 +224,8 @@ export class OrganBed {
     start() {
         if (!this.ctx || !this.bed) return;
         this.want = true;
+        focusedBed = this;
+        promoteDecode(this);
         const token = ++this.token;
         const layer = this.layerWant;
         if (!this.running) this.go();
@@ -431,12 +451,24 @@ export class OrganBed {
 
     /** A peça inteira são cinco buffers grandes. Fica a que toca e a seguinte. */
     private keepLoaded() {
-        const keep = new Set<number>([this.layerHave, this.layerWant]);
-        const ahead = Math.max(this.layerHave, this.layerWant) + 1;
-        if (ahead < this.spec.urls.length) keep.add(ahead);
         for (let i = 0; i < this.decoded.length; i++) {
-            if (!keep.has(i)) this.decoded[i] = null;
+            if (this.stillWanted(i)) continue;
+            this.decoded[i] = null;
+            const job = this.jobs[i];
+            if (!job) continue;
+            void job.then(() => {
+                if (this.stillWanted(i)) return;
+                if (this.jobs[i] === job) this.jobs[i] = null;
+                this.decoded[i] = null;
+                this.rawJobs[i] = null;
+            }).catch(() => {});
         }
+    }
+
+    private stillWanted(index: number): boolean {
+        if (index === this.layerHave || index === this.layerWant) return true;
+        const ahead = Math.max(this.layerHave, this.layerWant) + 1;
+        return index === ahead && ahead < this.spec.urls.length;
     }
 
     private decode(index: number): Promise<AudioBuffer> {
@@ -452,9 +484,17 @@ export class OrganBed {
         const job = (async () => {
             const raw = await this.bytes(index);
             if (!this.ctx) throw new Error('organ bed');
-            const buffer = await this.pcmToBuffer(raw);
+            const buffer = await scheduleDecode(this, this.rank(), () => {
+                if (!this.ctx) return Promise.reject(new Error('organ bed'));
+                return this.ctx.decodeAudioData(raw);
+            });
             this.decoded[index] = buffer;
-            if (!this.running) this.beatSec = buffer.duration / this.spec.loopBeats;
+            this.rawJobs[index] = null;
+            if (!this.running) {
+                const natural = this.spec.loopBeats * this.beat0;
+                const drift = Math.abs(buffer.duration - natural);
+                this.beatSec = drift < 0.005 ? this.beat0 : buffer.duration / this.spec.loopBeats;
+            }
             this.keepLoaded();
             return buffer;
         })();
@@ -466,78 +506,22 @@ export class OrganBed {
         return job;
     }
 
+    /** Quem está jogando decodifica na frente. O outro órgão espera a run acabar. */
+    private rank(): number {
+        return this.want || this.running ? 2 : 0;
+    }
+
     private bytes(index: number): Promise<ArrayBuffer> {
         const pending = this.rawJobs[index];
         if (pending) return pending;
-        const job = fetch(this.spec.urls[index]).then((res) => {
+        const hot = index === this.layerWant;
+        const job = fetch(this.spec.urls[index], { priority: hot ? 'high' : 'low' }).then((res) => {
             if (!res.ok) throw new Error('organ bed');
             return res.arrayBuffer();
         });
         this.rawJobs[index] = job;
         job.catch(() => { this.rawJobs[index] = null; });
         return job;
-    }
-
-    /** Converte o PCM numa thread à parte. O tiro não espera esse buffer. */
-    private pcmToBuffer(raw: ArrayBuffer): Promise<AudioBuffer> {
-        const ctx = this.ctx;
-        if (!ctx) return Promise.reject(new Error('organ bed'));
-        const offset = this.dataOffset(raw);
-        const frames = (raw.byteLength - offset) / 4;
-        if (!Number.isFinite(frames) || frames < 2 || offset % 2 !== 0) return Promise.reject(new Error('organ bed'));
-        return new Promise((resolve, reject) => {
-            const worker = this.converter();
-            const finish = () => worker.terminate();
-            const onMessage = (event: MessageEvent<{ L: Float32Array; R: Float32Array }>) => {
-                finish();
-                const buffer = ctx.createBuffer(2, frames, 44100);
-                buffer.getChannelData(0).set(event.data.L);
-                buffer.getChannelData(1).set(event.data.R);
-                resolve(buffer);
-            };
-            const onError = () => {
-                finish();
-                reject(new Error('organ bed'));
-            };
-            worker.addEventListener('message', onMessage, { once: true });
-            worker.addEventListener('error', onError, { once: true });
-            worker.postMessage({ pcm: raw, offset, frames }, [raw]);
-        });
-    }
-
-    private converter(): Worker {
-        const source = `
-            self.onmessage = (event) => {
-                const src = new Int16Array(event.data.pcm, event.data.offset, event.data.frames * 2);
-                const frames = event.data.frames;
-                const L = new Float32Array(frames);
-                const R = new Float32Array(frames);
-                const scale = 1 / 32768;
-                for (let i = 0; i < frames; i++) {
-                    const n = i * 2;
-                    L[i] = src[n] * scale;
-                    R[i] = src[n + 1] * scale;
-                }
-                self.postMessage({ L, R }, [L.buffer, R.buffer]);
-            };
-        `;
-        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-        const worker = new Worker(url);
-        URL.revokeObjectURL(url);
-        return worker;
-    }
-
-    private dataOffset(raw: ArrayBuffer): number {
-        const view = new DataView(raw);
-        let off = 12;
-        while (off + 8 <= raw.byteLength) {
-            const id = String.fromCharCode(view.getUint8(off), view.getUint8(off + 1), view.getUint8(off + 2), view.getUint8(off + 3));
-            const size = view.getUint32(off + 4, true);
-            const body = off + 8;
-            if (id === 'data') return body;
-            off = body + size + (size % 2);
-        }
-        return 44;
     }
 
     private chamber(ctx: BaseAudioContext): AudioBuffer {
@@ -593,5 +577,109 @@ export class OrganBed {
         const g = peak > 0 ? 0.94 / peak : 1;
         for (let i = 0; i < n; i++) out[i] = raw[i] * g;
         this.kickBuf = buf;
+    }
+}
+
+/**
+ * Uma decodificação por vez. O órgão que está no ar passa na frente.
+ * O outro fica na fila e não entra no meio da run.
+ */
+type DecodeSlot = {
+    bed: OrganBed;
+    priority: number;
+    seq: number;
+    run: () => Promise<void>;
+};
+
+const decodeSlots: DecodeSlot[] = [];
+let decodeSeq = 0;
+let decodeBusy = false;
+let focusedBed: OrganBed | null = null;
+let decodeWake: (() => void) | null = null;
+
+function pokeDecode() {
+    const wake = decodeWake;
+    decodeWake = null;
+    wake?.();
+}
+
+function promoteDecode(bed: OrganBed) {
+    for (const slot of decodeSlots) {
+        if (slot.bed === bed) slot.priority = 2;
+    }
+    pokeDecode();
+}
+
+function scheduleDecode<T>(bed: OrganBed, priority: number, run: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+        decodeSlots.push({
+            bed,
+            priority,
+            seq: decodeSeq++,
+            run: () => {
+                let pending: Promise<T>;
+                try {
+                    pending = run();
+                } catch (err) {
+                    reject(err);
+                    return Promise.resolve();
+                }
+                return pending.then(resolve, reject);
+            },
+        });
+        pokeDecode();
+        void pumpDecode();
+    });
+}
+
+async function pumpDecode() {
+    if (decodeBusy) return;
+    decodeBusy = true;
+    try {
+        for (;;) {
+            let best = -1;
+            for (let i = 0; i < decodeSlots.length; i++) {
+                const slot = decodeSlots[i];
+                if (focusedBed && slot.bed !== focusedBed && slot.priority < 2) continue;
+                if (
+                    best < 0 ||
+                    slot.priority > decodeSlots[best].priority ||
+                    (slot.priority === decodeSlots[best].priority && slot.seq < decodeSlots[best].seq)
+                ) best = i;
+            }
+            if (best < 0) {
+                if (decodeSlots.length === 0) break;
+                await new Promise<void>((resolve) => {
+                    const finish = () => {
+                        clearTimeout(timer);
+                        resolve();
+                    };
+                    const timer = setTimeout(() => {
+                        if (decodeWake === finish) decodeWake = null;
+                        resolve();
+                    }, 400);
+                    decodeWake = finish;
+                });
+                continue;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (decodeSlots.length === 0) break;
+            let pick = -1;
+            for (let i = 0; i < decodeSlots.length; i++) {
+                const slot = decodeSlots[i];
+                if (focusedBed && slot.bed !== focusedBed && slot.priority < 2) continue;
+                if (
+                    pick < 0 ||
+                    slot.priority > decodeSlots[pick].priority ||
+                    (slot.priority === decodeSlots[pick].priority && slot.seq < decodeSlots[pick].seq)
+                ) pick = i;
+            }
+            if (pick < 0) continue;
+            const [slot] = decodeSlots.splice(pick, 1);
+            try { await slot.run(); } catch { /* o chamador já recebeu a falha */ }
+        }
+    } finally {
+        decodeBusy = false;
+        if (decodeSlots.length) void pumpDecode();
     }
 }
