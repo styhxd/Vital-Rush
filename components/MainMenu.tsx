@@ -11,6 +11,7 @@ import vitalRaw from '../src/vectors/vital.svg?raw';
 // and the button hit-test keep the same element. Vital is inline so the eye
 // bloom and the charge in the guns actually run.
 const VIRUS = new URL('../src/vectors/virus.svg', import.meta.url).href;
+const VITAL_HREF = new URL('../src/vectors/vital.svg', import.meta.url).href;
 const BACKGROUND = new URL('../src/assets/background.jpg', import.meta.url).href;
 const VITAL_MARKUP = vitalRaw
     .replace(/^<\?xml[^>]*>\s*/, '')
@@ -177,6 +178,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     
     const [showIntro, setShowIntro] = useState(true);
     const [shout, setShout] = useState(false);
+    const [cast, setCast] = useState<'hold' | 'play' | 'set'>('hold');
     const present = useScreenPresence(isVisible && !showIntro);
     const viruses = useVirusSlots(!showIntro);
 
@@ -195,18 +197,28 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
             clear();
             if (reduced || delayMs <= -40) {
                 setShout(true);
+                setCast('set');
                 return;
             }
             setShout(false);
-            timers.push(window.setTimeout(() => setShout(true), delayMs));
+            setCast('hold');
+            timers.push(window.setTimeout(() => {
+                setShout(true);
+                setCast('play');
+            }, delayMs));
         };
         audioManager.bindMenuIntro(arm);
         const already = audioManager.menuIntroDelay();
         if (reduced) {
             setShout(true);
+            setCast('set');
         } else if (already === null) {
             setShout(false);
-            safety = window.setTimeout(() => setShout(true), 2800);
+            setCast('hold');
+            safety = window.setTimeout(() => {
+                setShout(true);
+                setCast('play');
+            }, 2800);
         } else {
             arm(already);
         }
@@ -219,7 +231,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     }, [showIntro, isVisible]);
 
     useEffect(() => {
-        if (showIntro || !isVisible) return;
+        if (showIntro || !isVisible || cast === 'hold') return;
         let frame = 0;
         let last = 0;
         const tick = (now: number) => {
@@ -238,7 +250,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);
-    }, [showIntro, isVisible]);
+    }, [showIntro, isVisible, cast]);
 
     // FAILSAFE: Trigger Fullscreen on Start
     const handleStartWithFullscreen = () => {
@@ -270,9 +282,43 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     48% { transform: scaleX(1.02) scaleY(0.982) rotate(0.35deg); }
                     74% { transform: scaleX(1.065) scaleY(0.955) rotate(1deg); }
                 }
-                @keyframes vital-arrive {
-                    from { opacity: 0; transform: translate3d(34%, 10%, 0); }
-                    to { opacity: 1; transform: translate3d(0, 0, 0); }
+                @keyframes vital-dash {
+                    0% { opacity: 0; transform: translate3d(46%, 8%, 0) skewX(-8deg); }
+                    14% { opacity: 1; transform: translate3d(22%, 3%, 0) skewX(-6deg); }
+                    68% { opacity: 1; transform: translate3d(-2.4%, -0.8%, 0) skewX(2deg); }
+                    100% { opacity: 1; transform: translate3d(0, 0, 0) skewX(0deg); }
+                }
+                @keyframes vital-echo {
+                    0% { opacity: 0; transform: translate3d(62%, 12%, 0) skewX(-10deg); filter: blur(1px); }
+                    24% { opacity: 0.38; }
+                    100% { opacity: 0; transform: translate3d(16%, 3%, 0) skewX(-2deg); filter: blur(2.5px); }
+                }
+                @keyframes dash-streak {
+                    0% { opacity: 0; transform: scaleX(0.18) translateX(18%); }
+                    26% { opacity: 0.95; }
+                    100% { opacity: 0; transform: scaleX(1) translateX(-10%); }
+                }
+                @keyframes virus-from-top {
+                    0% { opacity: 0; transform: translate3d(2vw, -42vh, 0) skewY(7deg) scale(0.82); filter: blur(2px); }
+                    22% { opacity: 1; filter: blur(0); }
+                    70% { transform: translate3d(0, 1.6vh, 0) skewY(-1deg) scale(1.03); }
+                    100% { opacity: 1; transform: none; filter: none; }
+                }
+                @keyframes virus-from-right {
+                    0% { opacity: 0; transform: translate3d(40vw, 6vh, 0) skewX(-14deg) scale(0.78); filter: blur(2px); }
+                    18% { opacity: 1; filter: blur(0); }
+                    72% { transform: translate3d(-1.4vw, 0, 0) skewX(2deg) scale(1.04); }
+                    100% { opacity: 1; transform: none; filter: none; }
+                }
+                @keyframes virus-from-low {
+                    0% { opacity: 0; transform: translate3d(10vw, 36vh, 0) skewX(-8deg) scale(0.84); filter: blur(1.5px); }
+                    24% { opacity: 1; filter: blur(0); }
+                    100% { opacity: 1; transform: none; filter: none; }
+                }
+                @keyframes virus-smear {
+                    0% { opacity: 0; transform: translate(-88%, -50%) scaleX(0.2); }
+                    32% { opacity: 0.92; transform: translate(-72%, -50%) scaleX(1); }
+                    100% { opacity: 0; transform: translate(-42%, -50%) scaleX(1.25); }
                 }
                 @keyframes bg-arrive {
                     from { opacity: 0; transform: scale(1.06); }
@@ -281,10 +327,6 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 @keyframes menu-arrive {
                     from { opacity: 0; transform: translate3d(-96px, 18px, 0); }
                     to { opacity: 1; transform: translate3d(0, 0, 0); }
-                }
-                @keyframes virus-arrive {
-                    from { opacity: 0; transform: scale(0.7); }
-                    to { opacity: 1; transform: scale(1); }
                 }
                 @keyframes virus-idle-a {
                     0%, 68% { transform: translate(-50%, -50%) rotate(-3deg); }
@@ -308,7 +350,41 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 }
                 .anim-vital { animation: vital-breath 6.5s linear infinite; transform-origin: center bottom; will-change: transform; }
                 .vital-hero { height: 100%; width: auto; display: block; overflow: visible; }
-                .vital-arrive { animation: vital-arrive 1.25s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both; }
+                .vital-anchor { opacity: 0; }
+                .vital-slot.is-set .vital-anchor { opacity: 1; }
+                .vital-slot.is-in .vital-anchor { animation: vital-dash 0.5s cubic-bezier(0.08, 0.72, 0.16, 1) 0.7s both; }
+                .vital-echo {
+                    position: absolute;
+                    right: 0;
+                    bottom: 0;
+                    height: 100%;
+                    aspect-ratio: 1289 / 1221;
+                    background-repeat: no-repeat;
+                    background-position: right bottom;
+                    background-size: contain;
+                    pointer-events: none;
+                    opacity: 0;
+                }
+                .vital-slot.is-in .echo-a { animation: vital-echo 0.52s cubic-bezier(0.12, 0.7, 0.2, 1) 0.78s both; }
+                .vital-slot.is-in .echo-b { animation: vital-echo 0.52s cubic-bezier(0.12, 0.7, 0.2, 1) 0.88s both; }
+                .dash-streak {
+                    position: absolute;
+                    right: -6%;
+                    bottom: 16%;
+                    width: min(68vw, 880px);
+                    height: 24%;
+                    z-index: 19;
+                    pointer-events: none;
+                    opacity: 0;
+                    background: linear-gradient(90deg, transparent 0%, rgba(120, 230, 255, 0) 16%, rgba(186, 246, 255, 0.55) 64%, rgba(255, 255, 255, 0.95) 100%);
+                    filter: blur(11px);
+                    mix-blend-mode: screen;
+                    transform-origin: right center;
+                }
+                .dash-streak.is-platinum {
+                    background: linear-gradient(90deg, transparent 0%, rgba(255, 196, 80, 0) 16%, rgba(255, 214, 120, 0.55) 64%, rgba(255, 248, 220, 0.95) 100%);
+                }
+                .dash-streak.is-in { animation: dash-streak 0.48s ease-out 0.7s both; }
                 .bg-arrive { animation: bg-arrive 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
                 .menu-arrive { animation: menu-arrive 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both; }
                 .title-vital, .title-rush { opacity: 0; }
@@ -351,21 +427,43 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 .virus-route.is-settled {
                     transition: transform 7.5s cubic-bezier(0.45, 0.02, 0.2, 1);
                 }
-                .virus-arrive {
-                    animation: virus-arrive 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+                .virus-dash { opacity: 0; }
+                .virus-dash.is-set { opacity: 1; }
+                .virus-from-0.is-in { animation: virus-from-top 0.48s cubic-bezier(0.08, 0.74, 0.18, 1) 1.16s both; }
+                .virus-from-1.is-in { animation: virus-from-right 0.44s cubic-bezier(0.08, 0.74, 0.18, 1) 1.28s both; }
+                .virus-from-2.is-in { animation: virus-from-low 0.5s cubic-bezier(0.08, 0.74, 0.18, 1) 1.4s both; }
+                .virus-from-3.is-in { animation: virus-from-right 0.42s cubic-bezier(0.08, 0.74, 0.18, 1) 1.52s both; }
+                .virus-smear {
+                    position: absolute;
+                    left: 0;
+                    top: 0;
+                    border-radius: 999px;
+                    background: linear-gradient(90deg, transparent, rgba(80, 255, 130, 0.08) 18%, rgba(220, 255, 230, 0.95));
+                    filter: blur(7px);
+                    opacity: 0;
+                    pointer-events: none;
+                    transform-origin: right center;
                 }
+                .virus-dash.is-in .virus-smear { animation: virus-smear 0.4s ease-out both; }
+                .virus-from-0.is-in .virus-smear { animation-delay: 1.16s; }
+                .virus-from-1.is-in .virus-smear { animation-delay: 1.28s; }
+                .virus-from-2.is-in .virus-smear { animation-delay: 1.4s; }
+                .virus-from-3.is-in .virus-smear { animation-delay: 1.52s; }
                 .virus-idle-a { animation: virus-idle-a 11s ease-in-out infinite; }
                 .virus-idle-b { animation: virus-idle-b 13.5s ease-in-out infinite; }
                 .virus-idle-c { animation: virus-idle-c 9.5s ease-in-out infinite; }
                 .virus-idle-d { animation: virus-idle-d 15s ease-in-out infinite; }
                 @media (prefers-reduced-motion: reduce) {
                     .title-vital.is-on, .title-rush.is-on,
-                    .menu-arrive, .vital-arrive, .virus-arrive, .shout-wash.is-on,
-                    .bg-arrive, .anim-vital {
+                    .menu-arrive, .vital-slot.is-in .vital-anchor, .virus-dash.is-in, .shout-wash.is-on,
+                    .bg-arrive, .anim-vital, .dash-streak.is-in, .vital-echo {
                         animation: none !important;
                         transform: none !important;
+                        filter: none !important;
                     }
-                    .title-vital.is-on, .menu-arrive, .vital-arrive, .virus-arrive { opacity: 1 !important; }
+                    .title-vital.is-on, .menu-arrive, .vital-slot.is-in .vital-anchor, .vital-slot.is-set .vital-anchor,
+                    .virus-dash.is-in, .virus-dash.is-set { opacity: 1 !important; }
+                    .dash-streak, .vital-echo, .virus-smear { display: none !important; }
                     .title-rush.is-on { opacity: 0.8 !important; }
                     .shout-wash.is-on { opacity: 0 !important; }
                 }
@@ -382,17 +480,18 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     <div className="absolute inset-0 bg-gradient-to-r from-black via-black/80 to-transparent z-10 bg-arrive"></div>
 
                     {([
-                        { size: 'clamp(58px, 18vh, 210px)', idle: 'virus-idle-a', arriveDelay: '0.12s' },
-                        { size: 'clamp(46px, 14vh, 160px)', idle: 'virus-idle-b', arriveDelay: '0.28s' },
-                        { size: 'clamp(42px, 12vh, 142px)', idle: 'virus-idle-c', arriveDelay: '0.2s' },
-                        { size: 'clamp(44px, 13vh, 150px)', idle: 'virus-idle-d', arriveDelay: '0.36s' },
+                        { size: 'clamp(58px, 18vh, 210px)', idle: 'virus-idle-a' },
+                        { size: 'clamp(46px, 14vh, 160px)', idle: 'virus-idle-b' },
+                        { size: 'clamp(42px, 12vh, 142px)', idle: 'virus-idle-c' },
+                        { size: 'clamp(44px, 13vh, 150px)', idle: 'virus-idle-d' },
                     ] as const).map((virus, index) => (
                         <div
                             key={virus.idle}
                             className={`virus-route${viruses.placed ? ' is-settled' : ''}`}
                             style={{ transform: `translate3d(${viruses.slots[index].x}%, ${viruses.slots[index].y}%, 0)` }}
                         >
-                            <div className="virus-arrive" style={{ animationDelay: virus.arriveDelay }}>
+                            <div className={`virus-dash virus-from-${index}${cast === 'play' ? ' is-in' : ''}${cast === 'set' ? ' is-set' : ''}`}>
+                                <i className="virus-smear" style={{ width: virus.size, height: `calc(${virus.size} * 0.22)` }} aria-hidden />
                                 <img
                                     src={VIRUS}
                                     alt=""
@@ -403,12 +502,17 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                         </div>
                     ))}
 
-                    <div className="vital-anchor absolute right-[2%] lg:right-[5%] bottom-0 lg:bottom-[-5%] h-[76%] lg:h-[90%] z-20 pointer-events-none flex items-end justify-end vital-arrive">
+                    <div className={`dash-streak${isPlatinum ? ' is-platinum' : ''}${cast === 'play' ? ' is-in' : ''}`} aria-hidden />
+                    <div className={`vital-slot absolute right-[2%] lg:right-[5%] bottom-0 lg:bottom-[-5%] h-[76%] lg:h-[90%] z-20 pointer-events-none${cast === 'play' ? ' is-in' : ''}${cast === 'set' ? ' is-set' : ''}`}>
+                        <div className="vital-echo echo-a" style={{ backgroundImage: `url(${VITAL_HREF})` }} aria-hidden />
+                        <div className="vital-echo echo-b" style={{ backgroundImage: `url(${VITAL_HREF})` }} aria-hidden />
+                        <div className="vital-anchor absolute inset-0 flex items-end justify-end">
                          <div
                             className="h-full anim-vital"
                             style={{ filter: isPlatinum ? 'drop-shadow(0 0 30px rgba(255, 215, 0, 0.4))' : 'drop-shadow(0 0 30px rgba(0, 255, 255, 0.3))' }}
                             dangerouslySetInnerHTML={{ __html: VITAL_MARKUP }}
                          />
+                        </div>
                     </div>
 
                     <div className="absolute left-0 top-0 h-full w-full lg:w-[45%] z-30 flex flex-col justify-center p-4 lg:p-16 scale-90 lg:scale-100 origin-left">

@@ -226,6 +226,8 @@ export class GameEngine {
   
   public currentWaveIndex: number = -1; 
   public waveTimer: number = 0;
+  /** A contagem só anda depois do primeiro tiro. A música pode entrar mais tarde. */
+  private shotsBegun = false;
   public waveActive: boolean = false;
   public bossSpawned: boolean = false;
   private shinyOrgan = -1;
@@ -2284,6 +2286,7 @@ export class GameEngine {
     this.prepareWave();
     this.currentWaveIndex = waveIndex;
     this.waveTimer = 0;
+    this.shotsBegun = false;
     this.waveActive = true;
     this.bossSpawned = false;
     this.spawnTimer = 0;
@@ -3108,7 +3111,7 @@ export class GameEngine {
       if (this.waveStartDelay > 0) {
           this.waveStartDelay -= dtSeconds;
       } else {
-          this.waveTimer += dtSeconds;
+          if (this.shotsBegun) this.waveTimer += dtSeconds;
           const config = this.configFor(this.currentWaveIndex);
           const targetFlow = config.flowSpeed; 
           this.bloodFlow.x = this.bloodFlow.x * 0.95 + targetFlow * 0.05;
@@ -4503,6 +4506,7 @@ export class GameEngine {
           return;
       }
 
+      this.shotsBegun = true;
       const angle = Math.atan2(target.pos.y - this.player.pos.y, target.pos.x - this.player.pos.x);
       const count = stats.bulletCount;
       const spread = 0.15; 
