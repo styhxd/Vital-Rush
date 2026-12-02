@@ -1,8 +1,8 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Difficulty, Language } from '../types';
 import { TEXTS } from '../constants';
-import { audioManager } from '../services/audioManager';
+import { MENU_GROOVE_MS, audioManager } from '../services/audioManager';
 import { IntroSequence } from './IntroSequence';
 import { useScreenPresence } from './screenPresence';
 import vitalRaw from '../src/vectors/vital.svg?raw';
@@ -176,13 +176,56 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     const { isVisible, isPlatinum } = props;
     
     const [showIntro, setShowIntro] = useState(true);
+    const [shout, setShout] = useState(false);
+    const [drop, setDrop] = useState(false);
     const present = useScreenPresence(isVisible && !showIntro);
     const viruses = useVirusSlots(!showIntro);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (showIntro || !isVisible) return;
+        let timers: number[] = [];
+        let safety = 0;
+        const clear = () => {
+            timers.forEach((id) => window.clearTimeout(id));
+            timers = [];
+            window.clearTimeout(safety);
+            safety = 0;
+        };
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const arm = (delayMs: number) => {
+            clear();
+            if (reduced || delayMs <= -40) {
+                setShout(true);
+                if (reduced || delayMs <= -MENU_GROOVE_MS) setDrop(true);
+                else timers.push(window.setTimeout(() => setDrop(true), Math.max(0, delayMs + MENU_GROOVE_MS)));
+                return;
+            }
+            setShout(false);
+            setDrop(false);
+            timers.push(window.setTimeout(() => setShout(true), delayMs));
+            timers.push(window.setTimeout(() => setDrop(true), delayMs + MENU_GROOVE_MS));
+        };
+        audioManager.bindMenuIntro(arm);
+        const already = audioManager.menuIntroDelay();
+        if (reduced) {
+            setShout(true);
+            setDrop(true);
+        } else if (already === null) {
+            setShout(false);
+            setDrop(false);
+            safety = window.setTimeout(() => {
+                setShout(true);
+                setDrop(true);
+            }, 2800);
+        } else {
+            arm(already);
+        }
         audioManager.startMenuMusic();
         audioManager.setMenuMuffle(false);
+        return () => {
+            clear();
+            audioManager.bindMenuIntro(null);
+        };
     }, [showIntro, isVisible]);
 
     useEffect(() => {
@@ -275,9 +318,55 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 }
                 .anim-vital { animation: vital-breath 6.5s linear infinite; transform-origin: center bottom; will-change: transform; }
                 .vital-hero { height: 100%; width: auto; display: block; overflow: visible; }
-                .vital-arrive { animation: vital-arrive 1.25s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both; }
+                .vital-arrive { animation: vital-arrive 1.05s cubic-bezier(0.16, 1, 0.3, 1) both; }
+                .vital-hold { opacity: 0; transform: translate3d(34%, 10%, 0); }
                 .bg-arrive { animation: bg-arrive 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
-                .menu-arrive { animation: menu-arrive 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both; }
+                .menu-body-hold { opacity: 0; transform: translate3d(-64px, 14px, 0); pointer-events: none; }
+                .menu-body-arrive { animation: menu-arrive 0.88s cubic-bezier(0.16, 1, 0.3, 1) both; }
+                .title-vital, .title-rush { opacity: 0; }
+                .title-rush { transform-origin: left center; }
+                .title-vital.is-on { animation: vital-hit 0.48s cubic-bezier(0.16, 1.15, 0.3, 1) both; }
+                .title-rush.is-on { animation: rush-hold 0.82s cubic-bezier(0.16, 1, 0.3, 1) 0.32s both; }
+                .title-rule {
+                    height: 2px;
+                    width: min(240px, 68%);
+                    margin: 0.35rem 0 0.6rem;
+                    background: linear-gradient(90deg, rgba(255, 40, 40, 0.95), rgba(255, 40, 40, 0));
+                    transform: scaleX(0);
+                    transform-origin: left center;
+                }
+                .title-rule.is-on { animation: title-rule 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both; }
+                @media (min-width: 1024px) {
+                    .title-rule { margin-bottom: 1.5rem; }
+                }
+                .shout-wash {
+                    position: absolute;
+                    inset: -30% -8% -55% -6%;
+                    pointer-events: none;
+                    background: radial-gradient(ellipse at 28% 45%, rgba(255, 24, 24, 0.5), rgba(255, 0, 0, 0) 68%);
+                    opacity: 0;
+                    z-index: 0;
+                }
+                .shout-wash.is-on { animation: shout-wash 0.64s ease-out both; }
+                .title-vital, .title-rush, .title-rule { position: relative; z-index: 1; }
+                @keyframes vital-hit {
+                    0% { opacity: 0; transform: translate3d(0, 16px, 0) scale(1.14); }
+                    42% { opacity: 1; transform: translate3d(0, -2px, 0) scale(1.03); }
+                    100% { opacity: 1; transform: none; }
+                }
+                @keyframes rush-hold {
+                    0% { opacity: 0; transform: scaleX(1.34) translate3d(0, 8px, 0); }
+                    100% { opacity: 0.8; transform: scaleX(1) translate3d(0, 0, 0); }
+                }
+                @keyframes title-rule {
+                    from { transform: scaleX(0); }
+                    to { transform: scaleX(1); }
+                }
+                @keyframes shout-wash {
+                    0% { opacity: 0; transform: scale(0.9); }
+                    24% { opacity: 1; transform: scale(1); }
+                    100% { opacity: 0; transform: scale(1.06); }
+                }
                 .virus-route {
                     position: absolute;
                     left: 0;
@@ -297,6 +386,19 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 .virus-idle-b { animation: virus-idle-b 13.5s ease-in-out infinite; }
                 .virus-idle-c { animation: virus-idle-c 9.5s ease-in-out infinite; }
                 .virus-idle-d { animation: virus-idle-d 15s ease-in-out infinite; }
+                .virus-hold { opacity: 0; transform: scale(0.72); }
+                @media (prefers-reduced-motion: reduce) {
+                    .title-vital.is-on, .title-rush.is-on, .title-rule.is-on,
+                    .menu-body-arrive, .vital-arrive, .virus-arrive, .shout-wash.is-on,
+                    .bg-arrive, .anim-vital {
+                        animation: none !important;
+                        transform: none !important;
+                    }
+                    .title-vital.is-on, .menu-body-arrive, .vital-arrive, .virus-arrive { opacity: 1 !important; }
+                    .title-rush.is-on { opacity: 0.8 !important; }
+                    .title-rule.is-on { transform: scaleX(1) !important; }
+                    .shout-wash.is-on { opacity: 0 !important; }
+                }
                 [data-menu-hit] { transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease; }
                 [data-menu-hit].menu-hit {
                     background-color: rgba(12, 8, 10, 0.94) !important;
@@ -310,17 +412,17 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     <div className="absolute inset-0 bg-gradient-to-r from-black via-black/80 to-transparent z-10 bg-arrive"></div>
 
                     {([
-                        { size: 'clamp(58px, 18vh, 210px)', idle: 'virus-idle-a', arriveDelay: '0.12s' },
-                        { size: 'clamp(46px, 14vh, 160px)', idle: 'virus-idle-b', arriveDelay: '0.28s' },
-                        { size: 'clamp(42px, 12vh, 142px)', idle: 'virus-idle-c', arriveDelay: '0.2s' },
-                        { size: 'clamp(44px, 13vh, 150px)', idle: 'virus-idle-d', arriveDelay: '0.36s' },
+                        { size: 'clamp(58px, 18vh, 210px)', idle: 'virus-idle-a', arriveDelay: '0.02s' },
+                        { size: 'clamp(46px, 14vh, 160px)', idle: 'virus-idle-b', arriveDelay: '0.14s' },
+                        { size: 'clamp(42px, 12vh, 142px)', idle: 'virus-idle-c', arriveDelay: '0.08s' },
+                        { size: 'clamp(44px, 13vh, 150px)', idle: 'virus-idle-d', arriveDelay: '0.22s' },
                     ] as const).map((virus, index) => (
                         <div
                             key={virus.idle}
                             className={`virus-route${viruses.placed ? ' is-settled' : ''}`}
                             style={{ transform: `translate3d(${viruses.slots[index].x}%, ${viruses.slots[index].y}%, 0)` }}
                         >
-                            <div className="virus-arrive" style={{ animationDelay: virus.arriveDelay }}>
+                            <div className={drop ? 'virus-arrive' : 'virus-hold'} style={{ animationDelay: drop ? virus.arriveDelay : undefined }}>
                                 <img
                                     src={VIRUS}
                                     alt=""
@@ -331,7 +433,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                         </div>
                     ))}
 
-                    <div className="vital-anchor absolute right-[2%] lg:right-[5%] bottom-0 lg:bottom-[-5%] h-[76%] lg:h-[90%] z-20 pointer-events-none flex items-end justify-end vital-arrive">
+                    <div className={`vital-anchor absolute right-[2%] lg:right-[5%] bottom-0 lg:bottom-[-5%] h-[76%] lg:h-[90%] z-20 pointer-events-none flex items-end justify-end ${drop ? 'vital-arrive' : 'vital-hold'}`}>
                          <div
                             className="h-full anim-vital"
                             style={{ filter: isPlatinum ? 'drop-shadow(0 0 30px rgba(255, 215, 0, 0.4))' : 'drop-shadow(0 0 30px rgba(0, 255, 255, 0.3))' }}
@@ -340,8 +442,8 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     </div>
 
                     <div className="absolute left-0 top-0 h-full w-full lg:w-[45%] z-30 flex flex-col justify-center p-4 lg:p-16 scale-90 lg:scale-100 origin-left">
-                        <div className="menu-arrive w-full">
-                            <MenuContent {...props} onStart={handleStartWithFullscreen} align="left" />
+                        <div className="w-full">
+                            <MenuContent {...props} onStart={handleStartWithFullscreen} align="left" shout={shout} drop={drop} />
                         </div>
                     </div>
                 </div>
@@ -349,9 +451,9 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     );
 };
 
-const MenuContent = (props: MainMenuProps & { align: 'left' | 'center' }) => {
+const MenuContent = (props: MainMenuProps & { align: 'left' | 'center'; shout: boolean; drop: boolean }) => {
     const { 
-        language, difficulty, isPlatinum, align,
+        language, difficulty, isPlatinum, align, shout, drop,
         onStart, onManual, onSettings, onAchievements, onRanking, 
         onLanguageChange, onDifficultyChange 
     } = props;
@@ -361,13 +463,18 @@ const MenuContent = (props: MainMenuProps & { align: 'left' | 'center' }) => {
 
     return (
         <div className={`flex flex-col ${isLeft ? 'items-start text-left' : 'items-center text-center'}`}>
-            <h1 className={`text-5xl lg:text-9xl font-bold mb-0 lg:mb-0 tracking-tighter mix-blend-screen leading-none ${isPlatinum ? 'text-amber-400 shadow-[0_0_30px_rgba(255,170,0,0.5)]' : 'text-red-600 red-glow'}`} style={{fontFamily: 'Impact, sans-serif'}}>
-                {t('TITLE_MAIN')}
-            </h1>
-            <h2 className={`text-lg lg:text-5xl font-light text-white mb-2 lg:mb-8 tracking-[0.5em] -mt-1 lg:-mt-2 opacity-80 ${isLeft ? 'ml-1' : ''}`}>
-                {t('TITLE_SUB')}
-            </h2>
-            
+            <div className="relative">
+                <div className={`shout-wash ${shout ? 'is-on' : ''}`} aria-hidden="true" />
+                <h1 className={`title-vital ${shout ? 'is-on' : ''} text-5xl lg:text-9xl font-bold mb-0 lg:mb-0 tracking-tighter mix-blend-screen leading-none ${isPlatinum ? 'text-amber-400 shadow-[0_0_30px_rgba(255,170,0,0.5)]' : 'text-red-600 red-glow'}`} style={{fontFamily: 'Impact, sans-serif'}}>
+                    {t('TITLE_MAIN')}
+                </h1>
+                <h2 className={`title-rush ${shout ? 'is-on' : ''} text-lg lg:text-5xl font-light text-white tracking-[0.5em] -mt-1 lg:-mt-2 ${isLeft ? 'ml-1' : ''}`}>
+                    {t('TITLE_SUB')}
+                </h2>
+                <div className={`title-rule ${shout ? 'is-on' : ''}`} aria-hidden="true" />
+            </div>
+
+            <div className={drop ? 'menu-body-arrive' : 'menu-body-hold'}>
             {isPlatinum && <div className="text-[8px] lg:text-xs tracking-[0.5em] text-purple-400 mb-1 lg:mb-4 animate-pulse">{t('ACH_PLATINUM_MSG')}</div>}
 
             <div className={`mb-2 lg:mb-8 w-full ${isLeft ? 'max-w-md' : ''}`}>
@@ -399,6 +506,7 @@ const MenuContent = (props: MainMenuProps & { align: 'left' | 'center' }) => {
                       </button>
                     ))}
                 </div>
+            </div>
             </div>
         </div>
     );

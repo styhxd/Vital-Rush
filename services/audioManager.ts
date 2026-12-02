@@ -54,7 +54,11 @@ const LEAD: Record<OrganId | 'menu', number[]> = {
 const MENU_BED_URL = new URL('../src/assets/menu.mp3', import.meta.url).href;
 const MENU_LEVEL = 0.95;
 const MENU_XFADE = 4.8;
-const MENU_ENTER = 1.35;
+// O grito ocupa o primeiro segundo. A batida entra em seguida.
+// A entrada espera um fôlego e abre rápido, para a palavra não nascer abafada.
+const MENU_LEAD = 0.5;
+const MENU_OPEN = 0.1;
+export const MENU_GROOVE_MS = 1000;
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -134,6 +138,8 @@ export class AudioManager {
   private menuDuck: GainNode | null = null;
   private menuMuffle: BiquadFilterNode | null = null;
   private menuMuffleB: BiquadFilterNode | null = null;
+  private menuCueAt: number | null = null;
+  private menuCueFn: ((delayMs: number) => void) | null = null;
 
   // Leucogen. A fanfarra sai por fora do filtro de pouca vida.
   private starOn = false;
@@ -1536,6 +1542,7 @@ export class AudioManager {
     if (this.isPlaying || this.currentTrack !== 'NONE') this.haltScore();
     this.menuToken++;
     this.stopMenuSources();
+    this.menuCueAt = null;
     this.menuWanted = true;
     if (this.ctx && this.menuFade) {
         const now = this.ctx.currentTime;
@@ -1549,6 +1556,21 @@ export class AudioManager {
   public stopMenuMusic() {
     if (!this.menuWanted && !this.menuPlaying && !this.menuPumping) return;
     this.endMenu(false);
+  }
+
+  /**
+   * Atraso até o grito, no relógio do áudio. Negativo se ele já passou.
+   * Null enquanto a entrada ainda não foi marcada.
+   */
+  public menuIntroDelay(): number | null {
+    if (!this.ctx || this.menuCueAt === null) return null;
+    if (!this.menuWanted && !this.menuPlaying) return null;
+    return (this.menuCueAt - this.ctx.currentTime) * 1000;
+  }
+
+  /** O título escuta só a primeira voz. O loop não chama de novo. */
+  public bindMenuIntro(fn: ((delayMs: number) => void) | null) {
+    this.menuCueFn = fn;
   }
 
   /** Menus de dentro do título: a cama continua, só perde o ar. */
@@ -1657,7 +1679,7 @@ export class AudioManager {
         this.applyMenuLevel();
         this.applyMenuMuffle();
         this.menuPlaying = true;
-        this.armMenuVoice(this.ctx.currentTime + 0.06, MENU_ENTER);
+        this.armMenuVoice(this.ctx.currentTime + MENU_LEAD, MENU_OPEN, true);
     } finally {
         this.menuPumping = false;
     }
@@ -1681,11 +1703,12 @@ export class AudioManager {
     return Math.min(MENU_XFADE, Math.max(1.5, dur * 0.2));
   }
 
-  private armMenuVoice(when: number, fadeIn: number) {
+  private armMenuVoice(when: number, fadeIn: number, opening = false) {
     if (!this.menuBuffer) return;
     const overlap = this.menuOverlap();
     const startAt = this.speakMenu(when, fadeIn);
     if (startAt == null) return;
+    if (opening) this.noteMenuOpen(startAt);
     const dur = this.menuBuffer.duration;
     const nextAt = startAt + dur - overlap;
     // A cópia seguinte já está no relógio do áudio. Um timer atrasado não abre buraco.
@@ -1722,6 +1745,13 @@ export class AudioManager {
     return startAt;
   }
 
+  private noteMenuOpen(startAt: number) {
+    this.menuCueAt = startAt;
+    const ctx = this.ctx;
+    if (!this.menuCueFn || !ctx) return;
+    this.menuCueFn((startAt - ctx.currentTime) * 1000);
+  }
+
   /** Marca a voz depois da que já está agendada, com bastante folga. */
   private planMenuSeam(at: number, overlap: number) {
     const ctx = this.ctx;
@@ -1752,6 +1782,7 @@ export class AudioManager {
     this.menuWanted = false;
     this.menuPlaying = false;
     this.menuPumping = false;
+    this.menuCueAt = null;
     window.clearTimeout(this.menuTimer);
     this.menuTimer = 0;
     if (hard || !this.ctx || !this.menuFade || this.menuSources.length === 0) {
