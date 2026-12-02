@@ -49,9 +49,9 @@ const LEAD: Record<OrganId | 'menu', number[]> = {
     menu: [0, 2, 4, 7, 4, 2, 0, 4, 5, 4, 2, 0, 4, 7, 4, 0],
 };
 
-// Tema do menu. O WAV original pesa demais; o MP3 a 320 cabe no jogo
-// e o loop é fechado no relógio do áudio, não no arquivo.
-const MENU_BED_URL = new URL('../src/assets/menu.mp3', import.meta.url).href;
+// Tema do menu. Opus a 256 kbps, o mesmo corte dos órgãos.
+// O grito fica na mesma amostra e o loop fecha no relógio do áudio.
+const MENU_BED_URL = new URL('../src/assets/menu.ogg', import.meta.url).href;
 const MENU_LEVEL = 0.95;
 const MENU_XFADE = 4.8;
 // O grito ocupa o primeiro segundo. A batida entra em seguida.
