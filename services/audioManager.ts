@@ -1634,12 +1634,25 @@ export class AudioManager {
 
   private organsWarmed = false;
 
-  /** Os órgãos esperam o arquivo do menu. O tiro deles não depende disso. */
+  /**
+   * Os órgãos esperam o grito do menu acabar. O tiro não depende do arquivo,
+   * e as duas faixas não entram no mesmo frame.
+   */
   private warmOrgans() {
     if (this.organsWarmed) return;
     this.organsWarmed = true;
-    this.heart.prime();
-    this.lung.prime();
+    const warmHeart = () => {
+        void this.heart.prime().then(() => {
+            const next = window.requestIdleCallback;
+            if (typeof next === 'function') next(() => void this.lung.prime(), { timeout: 4000 });
+            else window.setTimeout(() => void this.lung.prime(), 700);
+        });
+    };
+    window.setTimeout(() => {
+        const idle = window.requestIdleCallback;
+        if (typeof idle === 'function') idle(warmHeart, { timeout: 3000 });
+        else warmHeart();
+    }, 2600);
   }
 
   private loadMenuBuffer(): Promise<void> {
@@ -1873,8 +1886,9 @@ export class AudioManager {
       }
       const bed = this.currentTrack === 'GAME' ? this.activeBed() : null;
       if (bed && !bed.failed) {
-          try { bed.pump(); } catch { /* a batida seguinte recoloca o relógio */ }
-          this.timerID = window.setTimeout(() => this.scheduler(), 25);
+          let delay = 48;
+          try { delay = Math.round(bed.pump() * 1000); } catch { /* a batida seguinte recoloca o relógio */ }
+          this.timerID = window.setTimeout(() => this.scheduler(), delay);
           return;
       }
       const now = this.ctx.currentTime;

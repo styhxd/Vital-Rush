@@ -229,7 +229,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     }, [showIntro, isVisible]);
 
     useEffect(() => {
-        if (showIntro || !isVisible) return;
+        if (showIntro || !isVisible || !drop) return;
         let frame = 0;
         let last = 0;
         const tick = (now: number) => {
@@ -248,7 +248,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);
-    }, [showIntro, isVisible]);
+    }, [showIntro, isVisible, drop]);
 
     // FAILSAFE: Trigger Fullscreen on Start
     const handleStartWithFullscreen = () => {
@@ -319,7 +319,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 .anim-vital { animation: vital-breath 6.5s linear infinite; transform-origin: center bottom; will-change: transform; }
                 .vital-hero { height: 100%; width: auto; display: block; overflow: visible; }
                 .vital-arrive { animation: vital-arrive 1.05s cubic-bezier(0.16, 1, 0.3, 1) both; }
-                .vital-hold { opacity: 0; transform: translate3d(34%, 10%, 0); }
+                .vital-hold { opacity: 0; visibility: hidden; transform: translate3d(34%, 10%, 0); }
                 .bg-arrive { animation: bg-arrive 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
                 .menu-body-hold { opacity: 0; transform: translate3d(-64px, 14px, 0); pointer-events: none; }
                 .menu-body-arrive { animation: menu-arrive 0.88s cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -411,7 +411,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     <div className="absolute inset-0 bg-cover bg-center z-0 bg-arrive" style={{ backgroundImage: `url(${BACKGROUND})` }} />
                     <div className="absolute inset-0 bg-gradient-to-r from-black via-black/80 to-transparent z-10 bg-arrive"></div>
 
-                    {([
+                    {drop && ([
                         { size: 'clamp(58px, 18vh, 210px)', idle: 'virus-idle-a', arriveDelay: '0.02s' },
                         { size: 'clamp(46px, 14vh, 160px)', idle: 'virus-idle-b', arriveDelay: '0.14s' },
                         { size: 'clamp(42px, 12vh, 142px)', idle: 'virus-idle-c', arriveDelay: '0.08s' },
@@ -435,8 +435,8 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
 
                     <div className={`vital-anchor absolute right-[2%] lg:right-[5%] bottom-0 lg:bottom-[-5%] h-[76%] lg:h-[90%] z-20 pointer-events-none flex items-end justify-end ${drop ? 'vital-arrive' : 'vital-hold'}`}>
                          <div
-                            className="h-full anim-vital"
-                            style={{ filter: isPlatinum ? 'drop-shadow(0 0 30px rgba(255, 215, 0, 0.4))' : 'drop-shadow(0 0 30px rgba(0, 255, 255, 0.3))' }}
+                            className={drop ? 'h-full anim-vital' : 'h-full'}
+                            style={drop ? { filter: isPlatinum ? 'drop-shadow(0 0 30px rgba(255, 215, 0, 0.4))' : 'drop-shadow(0 0 30px rgba(0, 255, 255, 0.3))' } : undefined}
                             dangerouslySetInnerHTML={{ __html: VITAL_MARKUP }}
                          />
                     </div>

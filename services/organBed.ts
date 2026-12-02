@@ -150,8 +150,8 @@ export class OrganBed {
     }
 
     /** Baixa e converte a primeira camada em segundo plano, sem segurar o jogo. */
-    prime() {
-        void this.decode(0).catch(() => {});
+    prime(): Promise<void> {
+        return this.decode(0).then(() => undefined, () => undefined);
     }
 
     /** O slider da música. O kick não passa pelo compressor, então o volume vem na mão. */
@@ -255,8 +255,10 @@ export class OrganBed {
         });
     }
 
-    pump() {
-        if (!this.running || !this.ctx) return;
+    /** Segundos até a próxima marcação. O tiro continua saindo na batida, não antes. */
+    pump(): number {
+        const horizon = 0.18;
+        if (!this.running || !this.ctx) return 0.08;
         const now = this.ctx.currentTime;
         if (this.nextTime < now - 0.03) {
             const beatNow = this.originBeat + (now - this.origin) / this.beatSec;
@@ -265,11 +267,13 @@ export class OrganBed {
             this.due.length = 0;
         }
         let guard = 0;
-        while (this.nextTime <= now + 0.1 && guard++ < 6) {
+        while (this.nextTime <= now + horizon && guard++ < 6) {
             if (this.nextTime >= now - 0.02) this.commit(this.nextTime, this.nextBeat);
             this.nextBeat += 1;
             this.nextTime = this.timeOf(this.nextBeat);
         }
+        const wait = this.nextTime - this.ctx.currentTime - horizon;
+        return Math.max(0.032, Math.min(0.08, wait));
     }
 
     take(): 'kick' | null {
@@ -430,6 +434,8 @@ export class OrganBed {
         const depth = this.finale ? (this.spec.air ? 0.62 : 0.55) : 0.84;
         const back = Math.min(0.09, this.beatSec * 0.34);
         const g = bed.gain;
+        // A batida anterior já voltou a 1. Limpar a lista evita o áudio andar num histórico enorme.
+        g.cancelScheduledValues(at);
         g.setValueAtTime(1, at);
         g.linearRampToValueAtTime(depth, at + 0.008);
         g.linearRampToValueAtTime(1, at + 0.008 + back);
