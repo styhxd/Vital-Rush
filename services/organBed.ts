@@ -39,6 +39,8 @@ export class OrganBed {
     private ctx: AudioContext | null = null;
     private bed: GainNode | null = null;
     private trim: GainNode | null = null;
+    private pocketGain: GainNode | null = null;
+    private pocketUntil = 0;
     private kickGain: GainNode | null = null;
     private kickSoft: AudioBuffer | null = null;
     private kickHard: AudioBuffer | null = null;
@@ -96,10 +98,15 @@ export class OrganBed {
 
         this.bed = ctx.createGain();
         this.bed.gain.value = 1;
+        // A faixa masterizada chega perto de -14 LUFS. Menos 6 dB deixa a cama
+        // debaixo dos efeitos, em vez de no volume de streaming.
         this.trim = ctx.createGain();
-        this.trim.gain.value = 0.5;
+        this.trim.gain.value = 0.251;
+        this.pocketGain = ctx.createGain();
+        this.pocketGain.gain.value = 1;
         this.bed.connect(this.trim);
-        this.trim.connect(music);
+        this.trim.connect(this.pocketGain);
+        this.pocketGain.connect(music);
 
         this.kickGain = ctx.createGain();
         this.kickGain.gain.value = 0.62;
@@ -235,6 +242,33 @@ export class OrganBed {
         const now = ctx.currentTime;
         bed.gain.cancelScheduledValues(now);
         bed.gain.setValueAtTime(1, now);
+        this.releasePocket();
+    }
+
+    /** A coleta abre 6 dB na cama e devolve em 0,3 s. O kick fica no ganho dele. */
+    pocket() {
+        const g = this.pocketGain;
+        const ctx = this.ctx;
+        if (!g || !ctx || !this.running) return;
+        const now = ctx.currentTime;
+        const depth = 0.501;
+        const from = this.pocketUntil > now ? depth : 1;
+        const level = g.gain;
+        level.cancelScheduledValues(now);
+        level.setValueAtTime(from, now);
+        level.linearRampToValueAtTime(depth, now + 0.008);
+        level.linearRampToValueAtTime(1, now + 0.288);
+        this.pocketUntil = now + 0.288;
+    }
+
+    private releasePocket() {
+        const g = this.pocketGain;
+        const ctx = this.ctx;
+        if (!g || !ctx) return;
+        const now = ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setValueAtTime(1, now);
+        this.pocketUntil = 0;
     }
 
     start() {

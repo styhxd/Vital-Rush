@@ -710,8 +710,7 @@ export class AudioManager {
   private applyCoinLevel(now: number) {
       if (!this.coinBus || !this.ctx) return;
       const sfx = Math.max(0, Math.min(1, this.settings.sfx)) * 1.34;
-      // O mesmo tilintar. A mixagem do órgão é cheia, então o nível volta
-      // a sentar nela como sentava na cama antiga.
+      // O mesmo tilintar. A cama desce 6 dB, e mais 6 enquanto a moeda fala.
       const coin = sfx * (this.starOn ? 1.62 : 1) * 3.4;
       this.coinBus.gain.cancelScheduledValues(now);
       this.coinBus.gain.setValueAtTime(Math.max(0.0001, coin), now);
@@ -978,6 +977,7 @@ export class AudioManager {
           } else {
               scheduleCadence(this.ctx, dest, this.ctx.currentTime, flushed.play.gear);
           }
+          this.activeBed()?.pocket();
           this.coinHeard = now;
       }
   }
