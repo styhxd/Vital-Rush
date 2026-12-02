@@ -21,5 +21,10 @@ export default defineConfig({
   ],
   build: {
     outDir: 'dist',
-  }
+  },
+  server: {
+    watch: {
+      ignored: ['**/.git/**', '**/node_modules/**', '**/release/**', '**/*.apk', '**/android/**/build/**'],
+    },
+  },
 })

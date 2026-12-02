@@ -4,6 +4,7 @@
  * O kick só existe quando o tiro sai. Esquiva, surge e mira vazia não batem.
  * A faixa fica em tempo fixo. Só a camada atual e a seguinte ficam na memória.
  * O loop fecha num número inteiro de compassos.
+ * O arquivo é Opus a 256 kbps. O compasso e o começo da batida continuam no lugar.
  */
 
 export type OrganBedSpec = {
@@ -18,7 +19,7 @@ export const HEART_BED: OrganBedSpec = {
     bpm: 135,
     loopBeats: 288,
     urls: [1, 2, 3, 4, 5].map(
-        (n) => new URL(`../src/assets/music/heart/nivel-0${n}.wav`, import.meta.url).href,
+        (n) => new URL(`../src/assets/music/heart/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: false,
 };
@@ -27,7 +28,7 @@ export const LUNG_BED: OrganBedSpec = {
     bpm: 136,
     loopBeats: 340,
     urls: [1, 2, 3, 4, 5].map(
-        (n) => new URL(`../src/assets/music/lung/nivel-0${n}.wav`, import.meta.url).href,
+        (n) => new URL(`../src/assets/music/lung/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: true,
 };
