@@ -20,7 +20,7 @@ const VITAL_MARKUP = vitalRaw
     );
 
 const MenuButton = ({ onClick, children, variant = 'primary', selected = false }: any) => {
-    const base = "menu-btn w-full font-bold tracking-widest uppercase clip-path-polygon transition-all hover:scale-105 relative overflow-hidden group";
+    const base = "w-full py-2 lg:py-4 font-bold text-[10px] lg:text-xl tracking-widest uppercase clip-path-polygon transition-all hover:scale-105 shadow-[0_0_10px_rgba(0,0,0,0.4)] lg:shadow-[0_0_20px_rgba(0,0,0,0.4)] relative overflow-hidden group";
     let colors = "";
     
     if (variant === 'primary') {
@@ -311,31 +311,6 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 .vital-arrive { animation: vital-arrive 1.25s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both; }
                 .bg-arrive { animation: bg-arrive 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
                 .menu-arrive { animation: menu-arrive 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both; }
-                .menu-column { padding: clamp(1.15rem, 4.6vh, 4.25rem); }
-                .menu-title { font-size: clamp(4.6rem, 13.5vh, 9.2rem); }
-                .menu-sub {
-                    font-size: clamp(1.65rem, 5.2vh, 3.25rem);
-                    margin-bottom: clamp(0.9rem, 3.4vh, 2.25rem);
-                    letter-spacing: 0.42em;
-                }
-                .menu-stack { width: 100%; max-width: 44rem; align-self: stretch; }
-                .menu-actions { display: flex; flex-direction: column; gap: clamp(0.6rem, 1.8vh, 1.15rem); }
-                .menu-btn {
-                    padding: clamp(0.9rem, 2.15vh, 1.3rem) 0.7rem;
-                    font-size: clamp(1.08rem, 2.55vh, 1.5rem);
-                    box-shadow: 0 0 20px rgba(0, 0, 0, 0.42);
-                }
-                .menu-diff { font-size: clamp(0.8rem, 1.6vh, 1rem); padding: clamp(0.5rem, 1.2vh, 0.75rem) 0.25rem; }
-                .menu-lang { font-size: clamp(0.9rem, 1.75vh, 1.1rem); padding: clamp(0.45rem, 1.05vh, 0.7rem) 0.95rem; }
-                @media (max-height: 460px) {
-                    .menu-column { padding: 0.4rem 0.9rem; }
-                    .menu-title { font-size: clamp(2.7rem, 16vh, 3.7rem); }
-                    .menu-sub { font-size: 1.15rem; margin-bottom: 0.3rem; letter-spacing: 0.34em; }
-                    .menu-actions { gap: 0.32rem; }
-                    .menu-btn { padding: 0.46rem 0.55rem; font-size: 0.95rem; }
-                    .menu-diff { font-size: 0.72rem; padding: 0.3rem 0.15rem; }
-                    .menu-lang { font-size: 0.78rem; padding: 0.26rem 0.65rem; }
-                }
                 .title-vital, .title-rush { opacity: 0; }
                 .title-rush { transform-origin: left center; }
                 .title-vital.is-on { animation: vital-hit 0.48s cubic-bezier(0.16, 1.15, 0.3, 1) both; }
@@ -436,7 +411,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                          />
                     </div>
 
-                    <div className="menu-column absolute left-0 top-0 h-full w-full min-[900px]:w-[56%] z-30 flex flex-col justify-center origin-left">
+                    <div className="absolute left-0 top-0 h-full w-full lg:w-[45%] z-30 flex flex-col justify-center p-4 lg:p-16 scale-90 lg:scale-100 origin-left">
                         <div className="w-full">
                             <MenuContent {...props} onStart={handleStartWithFullscreen} align="left" shout={shout} />
                         </div>
@@ -457,45 +432,45 @@ const MenuContent = (props: MainMenuProps & { align: 'left' | 'center'; shout: b
     const isLeft = align === 'left';
 
     return (
-        <div className={`flex w-full flex-col ${isLeft ? 'items-stretch text-left' : 'items-center text-center'}`}>
+        <div className={`flex flex-col ${isLeft ? 'items-start text-left' : 'items-center text-center'}`}>
             <div className="relative">
                 <div className={`shout-wash ${shout ? 'is-on' : ''}`} aria-hidden="true" />
-                <h1 className={`menu-title title-vital ${shout ? 'is-on' : ''} font-bold mb-0 tracking-tighter mix-blend-screen leading-none ${isPlatinum ? 'text-amber-400 shadow-[0_0_30px_rgba(255,170,0,0.5)]' : 'text-red-600 red-glow'}`} style={{fontFamily: 'Impact, sans-serif'}}>
+                <h1 className={`title-vital ${shout ? 'is-on' : ''} text-5xl lg:text-9xl font-bold mb-0 lg:mb-0 tracking-tighter mix-blend-screen leading-none ${isPlatinum ? 'text-amber-400 shadow-[0_0_30px_rgba(255,170,0,0.5)]' : 'text-red-600 red-glow'}`} style={{fontFamily: 'Impact, sans-serif'}}>
                     {t('TITLE_MAIN')}
                 </h1>
-                <h2 className={`menu-sub title-rush ${shout ? 'is-on' : ''} font-light text-white -mt-1 ${isLeft ? 'ml-1' : ''}`}>
+                <h2 className={`title-rush ${shout ? 'is-on' : ''} text-lg lg:text-5xl font-light text-white mb-2 lg:mb-8 tracking-[0.5em] -mt-1 lg:-mt-2 ${isLeft ? 'ml-1' : ''}`}>
                     {t('TITLE_SUB')}
                 </h2>
             </div>
 
-            <div className="menu-arrive">
+            <div className="menu-arrive w-full">
             {isPlatinum && <div className="text-[8px] lg:text-xs tracking-[0.5em] text-purple-400 mb-1 lg:mb-4 animate-pulse">{t('ACH_PLATINUM_MSG')}</div>}
 
-            <div className="menu-stack mb-[clamp(0.7rem,2.4vh,1.6rem)]">
-                <div className={`text-[clamp(0.72rem,1.4vh,0.85rem)] text-gray-500 tracking-widest mb-1 ${isLeft ? 'text-left' : 'text-center'}`}>{t('DIFFICULTY')}</div>
-                <div className="grid grid-cols-4 gap-[clamp(0.35rem,0.8vh,0.55rem)]">
+            <div className={`mb-2 lg:mb-8 w-full ${isLeft ? 'max-w-md' : ''}`}>
+                <div className={`text-[10px] lg:text-xs text-gray-500 tracking-widest mb-0.5 lg:mb-2 ${isLeft ? 'text-left' : 'text-center'}`}>{t('DIFFICULTY')}</div>
+                <div className="grid grid-cols-4 gap-1.5 lg:gap-2">
                     {Object.values(Difficulty).map(d => (
-                        <button key={d} data-menu-hit="" onClick={() => { audioManager.menuAccent('diff'); onDifficultyChange(d); }} className={`menu-diff font-bold border transition-all ${difficulty === d ? 'bg-red-600 text-black border-red-600' : 'bg-transparent text-gray-500 border-gray-800'}`}>
+                        <button key={d} data-menu-hit="" onClick={() => { audioManager.menuAccent('diff'); onDifficultyChange(d); }} className={`text-[9px] lg:text-[10px] font-bold py-1 lg:py-2 border transition-all ${difficulty === d ? 'bg-red-600 text-black border-red-600' : 'bg-transparent text-gray-500 border-gray-800'}`}>
                             {t(`DIFF_${d}`)}
                         </button>
                     ))}
                 </div>
             </div>
 
-            <div className="menu-stack menu-actions">
+            <div className={`space-y-1.5 lg:space-y-4 w-full ${isLeft ? 'max-w-md' : ''}`}>
                 <MenuButton onClick={onStart}>{t('START')}</MenuButton>
-                <div className="grid grid-cols-2 gap-[clamp(0.5rem,1.4vh,1rem)]">
+                <div className="grid grid-cols-2 gap-2 lg:gap-4">
                   <MenuButton variant="secondary" onClick={() => { audioManager.menuAccent('config'); onSettings(); }}>{t('MENU_CONFIG')}</MenuButton>
                   <MenuButton variant="secondary" onClick={() => { audioManager.menuAccent('extras'); onAchievements(); }}>{t('MENU_EXTRAS')}</MenuButton>
                 </div>
-                <div className="grid grid-cols-2 gap-[clamp(0.5rem,1.4vh,1rem)]">
+                <div className="grid grid-cols-2 gap-2 lg:gap-4">
                   <MenuButton variant="secondary" onClick={() => { audioManager.menuAccent('info'); onManual(); }}>{t('MENU_INFO')}</MenuButton>
                   <MenuButton variant="secondary" onClick={() => { audioManager.menuAccent('ranking'); onRanking(); }}>{t('MENU_RANKING')}</MenuButton>
                 </div>
                 
-                <div className={`flex gap-3 mt-[clamp(0.35rem,1vh,0.4rem)] ${isLeft ? 'justify-start' : 'justify-center'}`}>
+                <div className={`flex gap-2 lg:gap-2 mt-2 lg:mt-6 ${isLeft ? 'justify-start' : 'justify-center'}`}>
                     {(['EN', 'PT', 'ES'] as Language[]).map(l => (
-                      <button key={l} data-menu-hit="" onClick={() => { audioManager.menuAccent('lang'); onLanguageChange(l); }} className={`menu-lang font-bold tracking-widest border-b-2 transition-all flex items-center gap-2 ${language === l ? 'text-white border-red-500 bg-red-900/20' : 'text-gray-600 border-transparent hover:text-gray-400'}`}>
+                      <button key={l} data-menu-hit="" onClick={() => { audioManager.menuAccent('lang'); onLanguageChange(l); }} className={`text-[10px] lg:text-sm font-bold tracking-widest px-3 lg:px-3 py-1 lg:py-2 border-b-2 transition-all flex items-center gap-2 ${language === l ? 'text-white border-red-500 bg-red-900/20' : 'text-gray-600 border-transparent hover:text-gray-400'}`}>
                         {l}
                       </button>
                     ))}
