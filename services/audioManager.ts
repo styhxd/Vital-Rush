@@ -221,8 +221,10 @@ export class AudioManager {
     this.musicGain.connect(this.musicBed);
     this.musicBed.connect(this.musicFilter);
     this.musicFilter.connect(this.compressor);
-    
-    this.sfxGain.connect(this.compressor);
+
+    // O tiro, o impacto e a coleta ficam fora do compressor. A faixa do órgão
+    // segura o limiar o tempo inteiro e, no mesmo nó, esses sons desciam com ela.
+    this.sfxGain.connect(this.masterGain);
 
     this.starDuck = this.ctx.createGain();
     this.starDuck.gain.value = 1;
@@ -708,8 +710,9 @@ export class AudioManager {
   private applyCoinLevel(now: number) {
       if (!this.coinBus || !this.ctx) return;
       const sfx = Math.max(0, Math.min(1, this.settings.sfx)) * 1.34;
-      // O tilintar estava um pouco abaixo da cama. Sobe só o bastante para sentar na música.
-      const coin = sfx * (this.starOn ? 1.62 : 1) * 1.32;
+      // O mesmo tilintar. A mixagem do órgão é cheia, então o nível volta
+      // a sentar nela como sentava na cama antiga.
+      const coin = sfx * (this.starOn ? 1.62 : 1) * 3.4;
       this.coinBus.gain.cancelScheduledValues(now);
       this.coinBus.gain.setValueAtTime(Math.max(0.0001, coin), now);
       if (this.coinEchoGain) {
