@@ -289,9 +289,9 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     100% { opacity: 1; transform: translate3d(0, 0, 0) skewX(0deg); }
                 }
                 @keyframes vital-echo {
-                    0% { opacity: 0; transform: translate3d(62%, 12%, 0) skewX(-10deg); filter: blur(1px); }
+                    0% { opacity: 0; transform: translate3d(62%, 12%, 0) skewX(-10deg); }
                     24% { opacity: 0.38; }
-                    100% { opacity: 0; transform: translate3d(16%, 3%, 0) skewX(-2deg); filter: blur(2.5px); }
+                    100% { opacity: 0; transform: translate3d(16%, 3%, 0) skewX(-2deg); }
                 }
                 @keyframes dash-streak {
                     0% { opacity: 0; transform: scaleX(0.18) translateX(18%); }
@@ -299,21 +299,21 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     100% { opacity: 0; transform: scaleX(1) translateX(-10%); }
                 }
                 @keyframes virus-from-top {
-                    0% { opacity: 0; transform: translate3d(2vw, -42vh, 0) skewY(7deg) scale(0.82); filter: blur(2px); }
-                    22% { opacity: 1; filter: blur(0); }
+                    0% { opacity: 0; transform: translate3d(2vw, -42vh, 0) skewY(7deg) scale(0.82); }
+                    22% { opacity: 1; }
                     70% { transform: translate3d(0, 1.6vh, 0) skewY(-1deg) scale(1.03); }
-                    100% { opacity: 1; transform: none; filter: none; }
+                    100% { opacity: 1; transform: none; }
                 }
                 @keyframes virus-from-right {
-                    0% { opacity: 0; transform: translate3d(40vw, 6vh, 0) skewX(-14deg) scale(0.78); filter: blur(2px); }
-                    18% { opacity: 1; filter: blur(0); }
+                    0% { opacity: 0; transform: translate3d(40vw, 6vh, 0) skewX(-14deg) scale(0.78); }
+                    18% { opacity: 1; }
                     72% { transform: translate3d(-1.4vw, 0, 0) skewX(2deg) scale(1.04); }
-                    100% { opacity: 1; transform: none; filter: none; }
+                    100% { opacity: 1; transform: none; }
                 }
                 @keyframes virus-from-low {
-                    0% { opacity: 0; transform: translate3d(10vw, 36vh, 0) skewX(-8deg) scale(0.84); filter: blur(1.5px); }
-                    24% { opacity: 1; filter: blur(0); }
-                    100% { opacity: 1; transform: none; filter: none; }
+                    0% { opacity: 0; transform: translate3d(10vw, 36vh, 0) skewX(-8deg) scale(0.84); }
+                    24% { opacity: 1; }
+                    100% { opacity: 1; transform: none; }
                 }
                 @keyframes virus-smear {
                     0% { opacity: 0; transform: translate(-88%, -50%) scaleX(0.2); }
@@ -348,11 +348,13 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     90% { transform: translate(-50%, -50%) translate3d(-4px, -6px, 0) rotate(3deg); }
                     100% { transform: translate(-50%, -50%) rotate(-2deg); }
                 }
-                .anim-vital { animation: vital-breath 6.5s linear infinite; transform-origin: center bottom; will-change: transform; }
+                .anim-vital { animation: vital-breath 6.5s linear infinite; transform-origin: center bottom; animation-play-state: paused; }
+                .vital-slot.is-set .anim-vital { animation-play-state: running; }
+                .vital-slot.is-in .anim-vital { animation-play-state: running; animation-delay: 1.25s; }
                 .vital-hero { height: 100%; width: auto; display: block; overflow: visible; }
                 .vital-anchor { opacity: 0; }
                 .vital-slot.is-set .vital-anchor { opacity: 1; }
-                .vital-slot.is-in .vital-anchor { animation: vital-dash 0.5s cubic-bezier(0.08, 0.72, 0.16, 1) 0.7s both; }
+                .vital-slot.is-in .vital-anchor { animation: vital-dash 0.5s cubic-bezier(0.08, 0.72, 0.16, 1) 0.7s both; will-change: transform, opacity; }
                 .vital-echo {
                     position: absolute;
                     right: 0;
@@ -364,6 +366,8 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     background-size: contain;
                     pointer-events: none;
                     opacity: 0;
+                    filter: blur(1.5px);
+                    will-change: transform, opacity;
                 }
                 .vital-slot.is-in .echo-a { animation: vital-echo 0.52s cubic-bezier(0.12, 0.7, 0.2, 1) 0.78s both; }
                 .vital-slot.is-in .echo-b { animation: vital-echo 0.52s cubic-bezier(0.12, 0.7, 0.2, 1) 0.88s both; }
@@ -379,6 +383,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     background: linear-gradient(90deg, transparent 0%, rgba(120, 230, 255, 0) 16%, rgba(186, 246, 255, 0.55) 64%, rgba(255, 255, 255, 0.95) 100%);
                     filter: blur(11px);
                     mix-blend-mode: screen;
+                    will-change: transform, opacity;
                     transform-origin: right center;
                 }
                 .dash-streak.is-platinum {
@@ -429,6 +434,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                 }
                 .virus-dash { opacity: 0; }
                 .virus-dash.is-set { opacity: 1; }
+                .virus-dash.is-in { will-change: transform, opacity; }
                 .virus-from-0.is-in { animation: virus-from-top 0.48s cubic-bezier(0.08, 0.74, 0.18, 1) 1.16s both; }
                 .virus-from-1.is-in { animation: virus-from-right 0.44s cubic-bezier(0.08, 0.74, 0.18, 1) 1.28s both; }
                 .virus-from-2.is-in { animation: virus-from-low 0.5s cubic-bezier(0.08, 0.74, 0.18, 1) 1.4s both; }
@@ -441,6 +447,7 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     background: linear-gradient(90deg, transparent, rgba(80, 255, 130, 0.08) 18%, rgba(220, 255, 230, 0.95));
                     filter: blur(7px);
                     opacity: 0;
+                    will-change: transform, opacity;
                     pointer-events: none;
                     transform-origin: right center;
                 }
