@@ -1627,12 +1627,12 @@ export class AudioManager {
         const res = await fetch(MENU_BED_URL, { priority: 'high' });
         if (!res.ok) throw new Error('menu bed');
         const raw = await res.arrayBuffer();
-        this.warmOrgans();
         if (!this.ctx) throw new Error('menu bed');
         const buffer = await this.ctx.decodeAudioData(raw);
         await new Promise((resolve) => window.setTimeout(resolve, 0));
         if (!this.ctx) throw new Error('menu bed');
         this.menuBuffer = buffer;
+        this.warmOrgans();
     })();
     this.menuLoad = run.then(() => undefined, () => {
         this.menuLoad = null;
@@ -1676,11 +1676,28 @@ export class AudioManager {
     }
   }
 
+  private menuOverlap(): number {
+    const dur = this.menuBuffer?.duration ?? 0;
+    return Math.min(MENU_XFADE, Math.max(1.5, dur * 0.2));
+  }
+
   private armMenuVoice(when: number, fadeIn: number) {
-    if (!this.ctx || !this.menuBuffer || !this.menuBus || !this.menuWanted) return;
+    if (!this.menuBuffer) return;
+    const overlap = this.menuOverlap();
+    const startAt = this.speakMenu(when, fadeIn);
+    if (startAt == null) return;
+    const dur = this.menuBuffer.duration;
+    const nextAt = startAt + dur - overlap;
+    // A cópia seguinte já está no relógio do áudio. Um timer atrasado não abre buraco.
+    this.speakMenu(nextAt, overlap);
+    this.planMenuSeam(nextAt + dur - overlap, overlap);
+  }
+
+  private speakMenu(when: number, fadeIn: number): number | null {
+    if (!this.ctx || !this.menuBuffer || !this.menuBus || !this.menuWanted) return null;
     const ctx = this.ctx;
     const dur = this.menuBuffer.duration;
-    const overlap = Math.min(MENU_XFADE, Math.max(1.5, dur * 0.2));
+    const overlap = this.menuOverlap();
     const startAt = Math.max(when, ctx.currentTime + 0.02);
     const src = ctx.createBufferSource();
     const gain = ctx.createGain();
@@ -1694,7 +1711,7 @@ export class AudioManager {
         src.start(startAt);
         src.stop(startAt + dur + 0.03);
     } catch {
-        return;
+        return null;
     }
     this.menuSources.push(src);
     src.onended = () => {
@@ -1702,19 +1719,22 @@ export class AudioManager {
         if (index >= 0) this.menuSources.splice(index, 1);
         try { gain.disconnect(); src.disconnect(); } catch { /* já solto */ }
     };
+    return startAt;
+  }
 
+  /** Marca a voz depois da que já está agendada, com bastante folga. */
+  private planMenuSeam(at: number, overlap: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
     const token = this.menuToken;
-    const nextAt = startAt + dur - overlap;
-    // A emenda é marcada no meio da faixa. Sobram dezenas de segundos se a
-    // página soluçar; o start em si continua no relógio do áudio.
-    const remain = Math.max(0, nextAt - ctx.currentTime);
-    const lead = Math.max(6, remain * 0.5);
+    const remain = Math.max(0, at - ctx.currentTime);
+    const lead = Math.max(6, remain * 0.35);
     const wait = Math.max(40, (remain - lead) * 1000);
     window.clearTimeout(this.menuTimer);
     this.menuTimer = window.setTimeout(() => {
         if (token !== this.menuToken || !this.menuWanted || !this.ctx) return;
-        const at = nextAt < this.ctx.currentTime + 0.03 ? this.ctx.currentTime + 0.04 : nextAt;
-        this.armMenuVoice(at, overlap);
+        const when = at < this.ctx.currentTime + 0.03 ? this.ctx.currentTime + 0.04 : at;
+        this.armMenuVoice(when, overlap);
     }, wait);
   }
 

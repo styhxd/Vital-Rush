@@ -43,6 +43,8 @@ export class OrganBed {
     private verbSend: GainNode | null = null;
     private echoSend: GainNode | null = null;
     private pre: DelayNode | null = null;
+    private verb: ConvolverNode | null = null;
+    private impulse: AudioBuffer | null = null;
     private echo: DelayNode | null = null;
     private fxTone: AudioNode | null = null;
     private fxEcho: AudioNode | null = null;
@@ -112,7 +114,9 @@ export class OrganBed {
         this.pre = ctx.createDelay(1);
         this.pre.delayTime.value = this.beat0 / (this.spec.air ? 8 : 4);
         const verb = ctx.createConvolver();
-        verb.buffer = this.chamber(ctx);
+        this.verb = verb;
+        this.impulse = this.chamber(ctx);
+        this.mountImpulse();
         const tone = ctx.createBiquadFilter();
         tone.type = 'lowpass';
         tone.frequency.value = this.spec.air ? 7800 : 3200;
@@ -350,6 +354,9 @@ export class OrganBed {
             prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), time);
             prevGain.gain.linearRampToValueAtTime(0.0001, time + fade);
             try { prev.stop(time + fade + 0.02); } catch { /* já no fim */ }
+            prev.onended = () => {
+                try { prev.disconnect(); prevGain.disconnect(); } catch { /* já solto */ }
+            };
         }
     }
 
@@ -382,6 +389,11 @@ export class OrganBed {
         src.connect(g);
         g.connect(dest);
         try { src.start(time); } catch { /* contexto fechado */ }
+        src.onended = () => {
+            try { src.disconnect(); g.disconnect(); } catch { /* já solto */ }
+            const index = this.kicks.indexOf(src);
+            if (index >= 0) this.kicks.splice(index, 1);
+        };
         this.kicks.push(src);
         if (this.kicks.length > 12) this.kicks.splice(0, this.kicks.length - 12);
     }
@@ -436,6 +448,7 @@ export class OrganBed {
         if (on === this.fxLive) return;
         this.fxLive = on;
         if (on) {
+            this.mountImpulse(true);
             bed.connect(this.verbSend);
             bed.connect(this.echoSend);
             this.fxTone.connect(music);
@@ -521,6 +534,24 @@ export class OrganBed {
         this.rawJobs[index] = job;
         job.catch(() => { this.rawJobs[index] = null; });
         return job;
+    }
+
+    /** A FFT da câmara espera um intervalo. As amostras já estão prontas e não mudam. */
+    private mountImpulse(now = false) {
+        const verb = this.verb;
+        const impulse = this.impulse;
+        if (!verb || !impulse || verb.buffer === impulse) return;
+        const assign = () => {
+            if (this.verb && this.impulse && this.verb.buffer !== this.impulse) this.verb.buffer = this.impulse;
+        };
+        if (now) {
+            assign();
+            return;
+        }
+        const idle = window.requestIdleCallback;
+        const wait = this.spec.air ? 1600 : 700;
+        if (typeof idle === 'function') idle(() => assign(), { timeout: wait });
+        else window.setTimeout(assign, this.spec.air ? 360 : 80);
     }
 
     private chamber(ctx: BaseAudioContext): AudioBuffer {
