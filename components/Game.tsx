@@ -674,7 +674,7 @@ export const Game: React.FC = () => {
       setCheatInput("");
   };
 
-  const launchOrganRun = (organId: 'heart' | 'lung') => {
+  const launchOrganRun = (organId: 'heart' | 'lung' | 'liver') => {
       if (!canvasRef.current) return;
       audioManager.init();
       const newPatient = generatePatient(true);
@@ -740,9 +740,10 @@ export const Game: React.FC = () => {
           audioManager.playPowerUp();
           return;
       }
-      if (code === 'coracao' || code === 'pulmao') {
+      if (code === 'coracao' || code === 'pulmao' || code === 'figado') {
           setCheatInput("");
-          launchOrganRun(code === 'pulmao' ? 'lung' : 'heart');
+          const organId = code === 'pulmao' ? 'lung' : code === 'figado' ? 'liver' : 'heart';
+          launchOrganRun(organId);
       }
   }
 

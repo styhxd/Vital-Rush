@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // The loops are an exact multiple of a 20 ms Opus frame (heart 128 s,
-// lung 150 s). 256 kbps VBR keeps the downbeat on sample zero and the
-// decoded length identical, at roughly a sixth of the 16-bit WAV.
+// lung 150 s, liver 128 s). 256 kbps VBR keeps the downbeat on sample
+// zero and the decoded length identical, at roughly a sixth of the WAV.
 const BITRATE = '256k';
 const ORGANS = [
   { dir: join('src', 'assets', 'music', 'heart'), seconds: 128 },
   { dir: join('src', 'assets', 'music', 'lung'), seconds: 150 },
+  { dir: join('src', 'assets', 'music', 'liver'), seconds: 128 },
 ];
 
 const ffmpeg = process.env.FFMPEG || 'ffmpeg';

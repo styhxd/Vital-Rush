@@ -14,7 +14,7 @@ import type { OrganId } from '../types';
 import { flushCoin, latchCoin, scheduleCadence, scheduleCoinTick, type CoinVoice } from './coinFeel';
 import { scheduleHurt, scheduleHurtClear, type HurtGrade } from './hurtFeel';
 import { fireTempo } from '../constants';
-import { HEART_BED, LUNG_BED, OrganBed } from './organBed';
+import { HEART_BED, LIVER_BED, LUNG_BED, OrganBed } from './organBed';
 import { STAR_STEPS, playStarDown, playStarFanfare, playStarKill, playStarStep, starBpm } from './starMusic';
 
 export type DrumHit = 'kick' | 'snare' | 'hat' | 'tom';
@@ -34,7 +34,7 @@ const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 
 const SCORES: Record<OrganId | 'menu', Score> = {
     molar: { bpm: 118, root: 82.41, scale: MINOR, chords: [0, 3, 4, 5], color: 'glass' },
-    liver: { bpm: 78, root: 77.78, scale: PHRYGIAN, chords: [0, 1, 3, 0], color: 'murk' },
+    liver: { bpm: 135, root: 77.78, scale: PHRYGIAN, chords: [0, 1, 3, 0], color: 'murk' },
     heart: { bpm: 135, root: 110, scale: MINOR, chords: [0, 5, 2, 6], color: 'thump' },
     lung: { bpm: 136, root: 73.42, scale: DORIAN, chords: [0, 3, 4, 0], color: 'air' },
     brain: { bpm: 100, root: 61.74, scale: MINOR, chords: [0, 5, 3, 6], color: 'spark' },
@@ -170,11 +170,21 @@ export class AudioManager {
   private drive: Float32Array | null = null;
   private heart = new OrganBed(HEART_BED);
   private lung = new OrganBed(LUNG_BED);
+  private liver = new OrganBed(LIVER_BED);
+
+  private beds(): OrganBed[] {
+      return [this.heart, this.lung, this.liver];
+  }
+
+  private bedFor(id: OrganId): OrganBed | null {
+      if (id === 'heart') return this.heart;
+      if (id === 'lung') return this.lung;
+      if (id === 'liver') return this.liver;
+      return null;
+  }
 
   private activeBed(): OrganBed | null {
-      if (this.organ === 'heart') return this.heart;
-      if (this.organ === 'lung') return this.lung;
-      return null;
+      return this.bedFor(this.organ);
   }
 
   /** O intervalo real do tiro enquanto a faixa do órgão está no comando. */
@@ -265,6 +275,7 @@ export class AudioManager {
     this.masterGain.connect(this.ctx.destination);
     this.heart.attach(this.ctx, this.musicGain, this.masterGain, (time) => { this.lubAt = time; });
     this.lung.attach(this.ctx, this.musicGain, this.masterGain, () => {});
+    this.liver.attach(this.ctx, this.musicGain, this.masterGain, () => {});
     this.buildMenuChain();
     const listener = this.ctx.listener;
     if (listener.positionX) {
@@ -698,8 +709,7 @@ export class AudioManager {
     this.masterGain.gain.setValueAtTime(master, now);
     this.musicGain.gain.setValueAtTime(music, now);
     this.sfxGain.gain.setValueAtTime(sfx, now);
-    this.heart.setLevel(music);
-    this.lung.setLevel(music);
+    for (const bed of this.beds()) bed.setLevel(music);
     this.applyCoinLevel(now);
     this.applyMenuLevel(now);
   }
@@ -735,8 +745,7 @@ export class AudioManager {
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       if (this.starOn) return;
-      this.heart.hold();
-      this.lung.hold();
+      for (const bed of this.beds()) bed.hold();
       this.starHeld = false;
       this.starOn = true;
       this.starStep = 0;
@@ -1116,10 +1125,10 @@ export class AudioManager {
   }
 
   /** Uma run nova no órgão começa no primeiro tempo, mesmo se a anterior morreu no meio da faixa. */
-  public beginOrganPiece(organ: 'heart' | 'lung') {
-      const bed = organ === 'heart' ? this.heart : this.lung;
-      const other = organ === 'heart' ? this.lung : this.heart;
-      other.leave();
+  public beginOrganPiece(organ: 'heart' | 'lung' | 'liver') {
+      const bed = this.bedFor(organ);
+      if (!bed) return;
+      for (const other of this.beds()) if (other !== bed) other.leave();
       if (this.currentTrack === 'GAME' && this.organ === organ) {
           bed.hold();
           bed.prepareEntry();
@@ -1130,9 +1139,8 @@ export class AudioManager {
   }
 
   public setScene(organ: OrganId, local: number, boss: boolean) {
-      const scored = organ === 'heart' ? this.heart : organ === 'lung' ? this.lung : null;
-      if (organ !== 'heart') this.heart.leave();
-      if (organ !== 'lung') this.lung.leave();
+      const scored = this.bedFor(organ);
+      for (const bed of this.beds()) if (bed !== scored) bed.leave();
       if (scored) {
           if (local === 0 && this.organ !== organ) scored.prepareEntry();
           scored.setLayer(local, boss || local >= 5);
@@ -1530,8 +1538,7 @@ export class AudioManager {
     this.isPlaying = false;
     this.currentTrack = 'NONE';
     this.lubAt = -1;
-    this.heart.hold();
-    this.lung.hold();
+    for (const bed of this.beds()) bed.hold();
     this.grid = [];
     if (this.timerID !== null) {
         window.clearTimeout(this.timerID);
@@ -1640,16 +1647,23 @@ export class AudioManager {
 
   /**
    * Os órgãos esperam o grito do menu acabar. O tiro não depende do arquivo,
-   * e as duas faixas não entram no mesmo frame.
+   * e as faixas não entram no mesmo frame.
    */
   private warmOrgans() {
     if (this.organsWarmed) return;
     this.organsWarmed = true;
     const warmHeart = () => {
-        void this.heart.prime().then(() => {
+        const later = (run: () => void) => {
             const next = window.requestIdleCallback;
-            if (typeof next === 'function') next(() => void this.lung.prime(), { timeout: 4000 });
-            else window.setTimeout(() => void this.lung.prime(), 700);
+            if (typeof next === 'function') next(run, { timeout: 4000 });
+            else window.setTimeout(run, 700);
+        };
+        void this.heart.prime().then(() => {
+            later(() => {
+                void this.lung.prime().then(() => {
+                    later(() => void this.liver.prime());
+                });
+            });
         });
     };
     window.setTimeout(() => {
@@ -2073,7 +2087,7 @@ export class AudioManager {
       body.stop(time + dur + 0.03);
   }
 
-  /** O tiro do coração ou do pulmão saiu. O kick acompanha o projétil, não o relógio sozinho. */
+  /** O tiro do órgão saiu. O kick acompanha o projétil, não o relógio sozinho. */
   public confirmShot() {
       const bed = this.activeBed();
       if (bed?.driving()) bed.strike();
@@ -2085,7 +2099,7 @@ export class AudioManager {
   }
 
   public playDrum(kind: DrumHit) {
-      if (this.heart.driving() || this.lung.driving()) return;
+      if (this.beds().some((bed) => bed.driving())) return;
       if (!this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
       const t = this.ctx.currentTime;
       const dest = this.musicGain;

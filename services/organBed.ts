@@ -12,7 +12,7 @@ export type OrganBedSpec = {
     bpm: number;
     loopBeats: number;
     urls: string[];
-    /** A sexta onda: câmara escura no coração, ar claro no pulmão. */
+    /** A sexta onda: câmara escura no coração e no fígado, ar claro no pulmão. */
     air: boolean;
 };
 
@@ -32,6 +32,15 @@ export const LUNG_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/lung/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: true,
+};
+
+export const LIVER_BED: OrganBedSpec = {
+    bpm: 135,
+    loopBeats: 288,
+    urls: [1, 2, 3, 4, 5].map(
+        (n) => new URL(`../src/assets/music/liver/nivel-0${n}.ogg`, import.meta.url).href,
+    ),
+    air: false,
 };
 
 export class OrganBed {
