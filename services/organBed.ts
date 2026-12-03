@@ -50,6 +50,8 @@ export class OrganBed {
     private bed: GainNode | null = null;
     private trim: GainNode | null = null;
     private pocketGain: GainNode | null = null;
+    private reveal: GainNode | null = null;
+    private open: BiquadFilterNode | null = null;
     private pocketUntil = 0;
     private kickGain: GainNode | null = null;
     private kickSoft: AudioBuffer | null = null;
@@ -123,12 +125,20 @@ export class OrganBed {
         this.trim.gain.value = 0.251;
         this.pocketGain = ctx.createGain();
         this.pocketGain.gain.value = 1;
+        this.reveal = ctx.createGain();
+        this.reveal.gain.value = 1;
+        this.open = ctx.createBiquadFilter();
+        this.open.type = 'lowpass';
+        this.open.frequency.value = 20000;
+        this.open.Q.value = 0.7;
         this.bed.connect(this.trim);
         this.trim.connect(this.pocketGain);
-        this.pocketGain.connect(music);
+        this.pocketGain.connect(this.reveal);
+        this.reveal.connect(this.open);
+        this.open.connect(music);
 
         this.kickGain = ctx.createGain();
-        this.kickGain.gain.value = 0.62;
+        this.kickGain.gain.value = 0.34;
         this.kickGain.connect(master);
 
         this.verbSend = ctx.createGain();
@@ -265,6 +275,14 @@ export class OrganBed {
         bed.gain.cancelScheduledValues(now);
         bed.gain.setValueAtTime(1, now);
         this.releasePocket();
+        if (this.reveal) {
+            this.reveal.gain.cancelScheduledValues(now);
+            this.reveal.gain.setValueAtTime(1, now);
+        }
+        if (this.open) {
+            this.open.frequency.cancelScheduledValues(now);
+            this.open.frequency.setValueAtTime(20000, now);
+        }
     }
 
     /** A coleta abre 6 dB na cama e devolve em 0,3 s. O kick fica no ganho dele. */
@@ -363,12 +381,13 @@ export class OrganBed {
         return Math.max(0.03, Math.min(0.08, wait));
     }
 
-    take(lookahead = 0.024): 'kick' | null {
+    take(lookahead = 0.032): 'kick' | null {
         if (!this.running || !this.ctx || !this.voice) return null;
         const now = this.ctx.currentTime;
         this.applyPending(now);
-        // 8 ms é o atraso que ainda cabe no ataque. Passou disso, o slot morre em silêncio.
-        const grace = 0.008;
+        // O quadro pega o slot cedo e o kick fica marcado na batida.
+        // 5 ms atrasado ainda entra. Mais que isso vira flam com a faixa e morre em silêncio.
+        const grace = 0.005;
         let t = this.claimed < 0 ? this.nextShotAt(now - grace) : this.nextShotAt(this.claimed + 1e-4);
         for (let i = 0; i < 8 && t < now - grace; i++) {
             this.claimed = t;
@@ -499,10 +518,28 @@ export class OrganBed {
         const layer = this.swapLayer;
         const buffer = this.decoded[layer];
         if (!buffer) return;
-        const when = this.timeOfBeat(Math.ceil(this.beatAt(now) - 1e-4));
-        if (when > now + 0.12) return;
-        this.spawn(when, buffer, layer, 0.04);
+        const barBeat = Math.ceil((this.beatAt(now) - 1e-4) / 4) * 4;
+        const when = this.timeOfBeat(barBeat);
+        if (when > now + 0.22) return;
+        const fade = Math.max(0.35, this.beatSec * 2);
+        this.spawn(when, buffer, layer, fade);
+        this.markArrival(when, fade);
         this.swapLayer = null;
+    }
+
+    /** A camada nova entra no tempo forte: a cama fecha e abre em dois tempos. */
+    private markArrival(time: number, fade: number) {
+        const open = this.open;
+        const reveal = this.reveal;
+        if (!open || !reveal) return;
+        open.frequency.cancelScheduledValues(time);
+        open.frequency.setValueAtTime(680, time);
+        open.frequency.exponentialRampToValueAtTime(18000, time + fade);
+        const g = reveal.gain;
+        g.cancelScheduledValues(time);
+        g.setValueAtTime(Math.max(0.0001, g.value), time);
+        g.linearRampToValueAtTime(0.46, time + 0.05);
+        g.linearRampToValueAtTime(1, time + fade);
     }
 
     private markBars(now: number) {
@@ -516,10 +553,7 @@ export class OrganBed {
         const ctx = this.ctx;
         const bed = this.bed;
         if (!ctx || !bed) return;
-        if (!this.span) {
-            this.span = buffer.duration;
-            this.beatSec = buffer.duration / this.spec.loopBeats;
-        }
+        if (!this.span) this.lockSpan(buffer);
         const src = ctx.createBufferSource();
         const gain = ctx.createGain();
         src.buffer = buffer;
@@ -622,7 +656,7 @@ export class OrganBed {
         const ctx = this.ctx;
         const node = this.kickGain;
         if (!ctx || !node) return;
-        const base = this.finale ? (this.spec.air ? 0.7 : 0.74) : 0.62;
+        const base = this.finale ? 0.42 : 0.34;
         node.gain.setTargetAtTime(this.musicLevel * base, ctx.currentTime, seconds);
     }
 
@@ -696,16 +730,14 @@ export class OrganBed {
         const job = (async () => {
             const raw = await this.bytes(index);
             if (!this.ctx) throw new Error('organ bed');
-            const buffer = await scheduleDecode(this, this.rank(), () => {
+            const decoded = await scheduleDecode(this, this.rank(), () => {
                 if (!this.ctx) return Promise.reject(new Error('organ bed'));
                 return this.ctx.decodeAudioData(raw);
             });
+            const buffer = this.fitLoop(decoded);
             this.decoded[index] = buffer;
             this.rawJobs[index] = null;
-            if (!this.running && !this.span) {
-                this.span = buffer.duration;
-                this.beatSec = buffer.duration / this.spec.loopBeats;
-            }
+            if (!this.running && !this.span) this.lockSpan(buffer);
             this.keepLoaded();
             return buffer;
         })();
@@ -781,41 +813,67 @@ export class OrganBed {
     }
 
     /**
-     * Tiro, não 808. O estalo está na primeira amostra, o corpo grave fica
-     * curto para a colcheia não virar lama, e o peso de baixo continua.
+     * O clique do tiro, não um 808. A primeira amostra é o estalo.
+     * O corpo é curto e agudo, para não brigar com o bumbo da faixa.
      */
     private renderKick() {
         const ctx = this.ctx;
         if (!ctx) return;
         const sr = 44100;
-        const n = Math.floor(sr * 0.068);
+        const n = Math.floor(sr * 0.042);
         const buf = ctx.createBuffer(1, n, sr);
         const out = buf.getChannelData(0);
         const raw = new Float32Array(n);
-        let phase = Math.PI / 2;
+        let phase = 0;
         let color = 0;
         let peak = 0;
         for (let i = 0; i < n; i++) {
             const t = i / sr;
             const white = Math.random() * 2 - 1;
-            color = color * 0.35 + white * 0.65;
-            const crack = color * Math.exp(-t / 0.0032);
-            const snap = white * Math.exp(-t / 0.011);
-            const f = 70 + 240 * Math.exp(-t / 0.009);
-            const body = Math.sin(phase) * Math.exp(-t / 0.022);
+            color = color * 0.22 + white * 0.78;
+            const crack = white * Math.exp(-t / 0.0014);
+            const snap = color * Math.exp(-t / 0.0036);
+            const f = 220 + 1400 * Math.exp(-t / 0.0032);
             phase += (2 * Math.PI * f) / sr;
-            const sub = Math.sin(Math.PI / 2 + 2 * Math.PI * 48 * t) * Math.exp(-t / 0.034);
-            const s = crack * 0.92 + snap * 0.28 + body * 0.5 + sub * 0.4;
-            raw[i] = Math.tanh(s * 1.35);
+            const body = Math.sin(phase) * Math.exp(-t / 0.009);
+            const s = crack * 1.05 + snap * 0.62 + body * 0.22;
+            raw[i] = Math.tanh(s * 1.15);
             if (Math.abs(raw[i]) > peak) peak = Math.abs(raw[i]);
         }
-        raw[0] += peak;
+        raw[0] = Math.sign(raw[0] || 1) * Math.max(Math.abs(raw[0]), peak);
         peak = 0;
         for (let i = 0; i < n; i++) if (Math.abs(raw[i]) > peak) peak = Math.abs(raw[i]);
-        const g = peak > 0 ? 0.94 / peak : 1;
+        const g = peak > 0 ? 0.9 / peak : 1;
         for (let i = 0; i < n; i++) out[i] = raw[i] * g;
-        this.kickSoft = this.gainCopy(buf, 0.9);
-        this.kickHard = this.gainCopy(buf, 1.08);
+        this.kickSoft = this.gainCopy(buf, 0.72);
+        this.kickHard = this.gainCopy(buf, 0.86);
+    }
+
+    /** O decoder às vezes emenda um quadro. O loop fica no tamanho desenhado, senão a batida escorrega. */
+    private fitLoop(buffer: AudioBuffer): AudioBuffer {
+        const ctx = this.ctx;
+        if (!ctx) return buffer;
+        const seconds = this.spec.loopBeats * this.beat0;
+        const want = Math.round(seconds * buffer.sampleRate);
+        if (buffer.length === want) return buffer;
+        if (Math.abs(buffer.length - want) > Math.round(buffer.sampleRate * 0.04)) return buffer;
+        const copy = ctx.createBuffer(buffer.numberOfChannels, want, buffer.sampleRate);
+        const n = Math.min(buffer.length, want);
+        for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+            copy.getChannelData(ch).set(buffer.getChannelData(ch).subarray(0, n));
+        }
+        return copy;
+    }
+
+    private lockSpan(buffer: AudioBuffer) {
+        const designed = this.spec.loopBeats * this.beat0;
+        if (Math.abs(buffer.duration - designed) < 0.02) {
+            this.span = designed;
+            this.beatSec = this.beat0;
+            return;
+        }
+        this.span = buffer.duration;
+        this.beatSec = buffer.duration / this.spec.loopBeats;
     }
 
     /** O mesmo kick, com o ganho que antes nascia num nó novo a cada tiro. */

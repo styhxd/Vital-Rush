@@ -1430,6 +1430,25 @@ export const Game: React.FC = () => {
       audioManager.stopMenuMusic();
   }, [gameState, lastGameState]);
 
+  // No meio da run a faixa continua, mas qualquer menu tira o ar dela.
+  useEffect(() => {
+      const covered =
+          isPaused ||
+          lymphOn ||
+          serum != null ||
+          showBossIntro ||
+          gameState === GameState.BIO_LAB ||
+          gameState === GameState.LOADOUT ||
+          gameState === GameState.WAVE_CLEARED ||
+          gameState === GameState.PAUSED_UPGRADE ||
+          gameState === GameState.SETTINGS ||
+          gameState === GameState.CONTROLS ||
+          gameState === GameState.MANUAL ||
+          gameState === GameState.ACHIEVEMENTS ||
+          gameState === GameState.RANKING;
+      audioManager.setRunMuffle(covered && gameState !== GameState.MENU);
+  }, [gameState, isPaused, lymphOn, serum, showBossIntro]);
+
   // --- ROTAÇÃO AUTOMÁTICA VISUAL ---
   // Se estiver em modo retrato, o estilo abaixo força o jogo a girar 90 graus
   // e ocupar a tela "deitada", forçando o usuário a girar o aparelho.

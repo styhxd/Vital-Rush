@@ -71,6 +71,9 @@ export class AudioManager {
   
   // Véu de pouca vida. Abafa o brilho, não a música.
   private musicFilter: BiquadFilterNode | null = null;
+  private runDuck: GainNode | null = null;
+  private runVeil: BiquadFilterNode | null = null;
+  private runMuffled = false;
   private lastDuck = -1;
   private nextGlitch = 0;
   private glitchUntil = 0;
@@ -229,8 +232,16 @@ export class AudioManager {
     this.compressor.attack.value = 0.02;
     this.compressor.release.value = 0.32;
     
+    this.runDuck = this.ctx.createGain();
+    this.runDuck.gain.value = 1;
+    this.runVeil = this.ctx.createBiquadFilter();
+    this.runVeil.type = 'lowpass';
+    this.runVeil.frequency.value = 20000;
+    this.runVeil.Q.value = 0.7;
     this.musicGain.connect(this.musicBed);
-    this.musicBed.connect(this.musicFilter);
+    this.musicBed.connect(this.runDuck);
+    this.runDuck.connect(this.runVeil);
+    this.runVeil.connect(this.musicFilter);
     this.musicFilter.connect(this.compressor);
 
     // O tiro, o impacto e a coleta ficam fora do compressor. A faixa do órgão
@@ -1582,6 +1593,24 @@ export class AudioManager {
   /** O título escuta só a primeira voz. O loop não chama de novo. */
   public bindMenuIntro(fn: ((delayMs: number) => void) | null) {
     this.menuCueFn = fn;
+  }
+
+  /**
+   * Menus no meio da run. A faixa do órgão continua no tempo,
+   * só perde o ar: linfonodo, soro, laboratório, pausa.
+   */
+  public setRunMuffle(on: boolean) {
+    if (on === this.runMuffled) return;
+    this.runMuffled = on;
+    this.applyRunMuffle();
+  }
+
+  private applyRunMuffle() {
+    if (!this.ctx || !this.runVeil || !this.runDuck) return;
+    const now = this.ctx.currentTime;
+    const shut = this.runMuffled;
+    this.runVeil.frequency.setTargetAtTime(shut ? 920 : 20000, now, shut ? 0.05 : 0.09);
+    this.runDuck.gain.setTargetAtTime(shut ? 0.58 : 1, now, shut ? 0.045 : 0.08);
   }
 
   /** Menus de dentro do título: a cama continua, só perde o ar. */

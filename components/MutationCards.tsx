@@ -145,9 +145,7 @@ const MutationCard: React.FC<CardProps> = ({
         >
             <img className="lab-shell" src={CARD_BG} alt="" draggable={false} />
             <span className="lab-shade" />
-            <span className="lab-snow" />
             <span className="lab-wash" style={{ background: wash }} />
-            <span className="lab-art-glow" />
             <img className="lab-art" src={art.src} alt="" draggable={false} />
 
             <div className="lab-rarity">{t(RARITY_KEY[upgrade.rarity])}</div>
@@ -171,9 +169,6 @@ const MutationCard: React.FC<CardProps> = ({
             <div className={`lab-evolve ${maxed ? 'is-maxed' : ''}`}>{label}</div>
             {hotkey && <div className="lab-key">{hotkey}</div>}
 
-            <span className="lab-sheen" />
-            {(upgrade.rarity === 'EPIC' || upgrade.rarity === 'LEGENDARY') && <span className="lab-scan" />}
-            {upgrade.rarity === 'LEGENDARY' && <span className="lab-glint" />}
             <span className="lab-rim" />
 
             {bought && pulsing && (
@@ -218,11 +213,14 @@ export const BioLab: React.FC<LabProps> = ({ upgrades, biomass, clearedIndex, la
         const sync = () => {
             const overflow = el.scrollHeight - el.clientHeight;
             const more = overflow - el.scrollTop > 8;
-            setShowHint(more && el.scrollTop < 24);
+            const hint = more && el.scrollTop < 24;
+            setShowHint((prev) => (prev === hint ? prev : hint));
             const show = overflow > 8;
-            const thumb = show ? Math.max(0.18, el.clientHeight / el.scrollHeight) : 1;
-            const top = show ? (el.scrollTop / overflow) * (1 - thumb) : 0;
-            setRail({ show, thumb, top });
+            const thumb = show ? Math.max(0.18, Math.round((el.clientHeight / el.scrollHeight) * 40) / 40) : 1;
+            const top = show ? Math.round(((el.scrollTop / overflow) * (1 - thumb)) * 40) / 40 : 0;
+            setRail((prev) => (
+                prev.show === show && prev.thumb === thumb && prev.top === top ? prev : { show, thumb, top }
+            ));
         };
         sync();
         const obs = new ResizeObserver(sync);
@@ -603,15 +601,7 @@ export const mutationCardStyles = `
     pointer-events: none;
 }
 .lab-wash { inset: 0; opacity: 0.28; }
-.lab-art-glow {
-    right: 6%;
-    top: 26%;
-    width: 24%;
-    height: 38%;
-    z-index: 1;
-    background: radial-gradient(circle, color-mix(in srgb, var(--accent) 70%, transparent) 0%, transparent 72%);
-    opacity: calc(0.12 + var(--rank) * 0.14);
-}
+.lab-art-glow { display: none; }
 .lab-art {
     right: 1.6%;
     top: 21.6%;
@@ -664,12 +654,7 @@ export const mutationCardStyles = `
     text-shadow: 0 1px 0 rgba(0,0,0,0.85);
 }
 .lab-level::before {
-    content: '';
-    position: absolute;
-    inset: 18% 8% 16%;
-    background: radial-gradient(circle at 50% 60%, var(--accent), transparent 72%);
-    opacity: calc(var(--rank) * 0.55);
-    pointer-events: none;
+    content: none;
 }
 .lab-level span,
 .lab-level strong {
@@ -799,49 +784,14 @@ export const mutationCardStyles = `
     font-family: 'Teko', sans-serif;
     font-size: 4.4cqw;
     line-height: 1;
-    box-shadow: 0 0 10px var(--accent);
+    box-shadow: none;
 }
-.lab-sheen, .lab-scan, .lab-glint {
-    z-index: 2;
-    will-change: transform;
-}
-.lab-sheen {
-    inset: 0;
-    background: linear-gradient(105deg, transparent 46%, rgba(255,255,255,0.07) 50%, transparent 54%);
-    transform: translate3d(-140%, 0, 0);
-    opacity: 0.14;
-}
-.lab-scan {
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 22%;
-    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--accent) 62%, white), transparent);
-    transform: translate3d(0, -140%, 0);
-    animation: lab-scan 7.2s linear infinite;
-    opacity: 0.72;
-}
-.lab-card.is-legendary .lab-scan {
-    height: 30%;
-    background: linear-gradient(180deg, transparent 0%, rgba(255, 214, 120, 0.08) 28%, rgba(255, 250, 226, 0.22) 50%, rgba(255, 176, 48, 0.08) 74%, transparent 100%);
-    animation-duration: 6.4s;
-    opacity: 0.4;
-}
-.lab-glint {
-    top: -18%;
-    bottom: -18%;
-    left: 0;
-    width: 18%;
-    background: linear-gradient(100deg, transparent 18%, rgba(255, 236, 170, 0.1) 38%, rgba(255, 255, 250, 0.28) 50%, rgba(255, 210, 90, 0.12) 62%, transparent 82%);
-    transform: translate3d(-240%, 0, 0);
-    animation: lab-glint 9s ease-in-out infinite;
-    opacity: 0.4;
-}
+.lab-sheen, .lab-scan, .lab-glint { display: none; }
 .lab-rim {
     inset: 0;
     border-radius: 8px;
-    box-shadow: inset 0 0 0 calc(1px + var(--rank) * 5px) var(--ink);
-    opacity: calc(0.08 + var(--rank) * 0.92);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 55%, transparent);
+    opacity: 0.85;
 }
 .lab-shade {
     position: absolute;
@@ -854,42 +804,16 @@ export const mutationCardStyles = `
 .lab-card.is-hot { cursor: pointer; }
 .lab-card.is-hot .lab-evolve {
     color: #ffe7a8;
-    text-shadow: 0 1px 0 #1a1008, 0 0 10px rgba(255, 196, 70, 0.85);
+    text-shadow: 0 1px 0 #1a1008;
 }
 @media (hover: hover) and (pointer: fine) {
     .lab-card.is-hot:hover,
     .lab-card.is-hot:focus-visible {
         box-shadow: 0 10px 0 rgba(0,0,0,0.28), 0 0 0 1px var(--ink);
-        filter: brightness(1.05);
     }
     .lab-card.is-hot:hover .lab-art,
     .lab-card.is-hot:focus-visible .lab-art { transform: scale(1.04); }
 }
-.lab-card:not(.is-poor):not(.is-max) .lab-sheen {
-    animation: lab-sheen 13s ease-in-out infinite;
-}
-.lab-card.is-rare:not(.is-poor):not(.is-max) .lab-sheen {
-    background: linear-gradient(105deg, transparent 46%, color-mix(in srgb, var(--accent) 18%, white) 50%, transparent 54%);
-    animation-duration: 9.5s;
-    opacity: 0.7;
-}
-.lab-card.is-epic:not(.is-poor):not(.is-max) .lab-sheen {
-    background: linear-gradient(105deg, transparent 36%, color-mix(in srgb, var(--accent) 58%, white) 50%, transparent 64%);
-    animation-duration: 8.2s;
-    opacity: 0.55;
-}
-.lab-card.is-legendary:not(.is-poor):not(.is-max) .lab-sheen {
-    background: linear-gradient(105deg, transparent 30%, rgba(255, 214, 120, 0.2) 42%, rgba(255, 252, 236, 0.92) 50%, rgba(255, 186, 48, 0.28) 58%, transparent 70%);
-    animation-duration: 6.8s;
-    opacity: 0.95;
-}
-.lab-slot:nth-child(3n) .lab-sheen,
-.serum-slot:nth-child(2) .lab-sheen { animation-delay: -4s; }
-.lab-slot:nth-child(3n + 1) .lab-sheen,
-.serum-slot:nth-child(3) .lab-sheen { animation-delay: -7.5s; }
-.lab-slot:nth-child(odd) .lab-scan,
-.serum-slot:nth-child(2) .lab-scan { animation-delay: -2.4s; }
-.lab-slot:nth-child(3n) .lab-glint { animation-delay: -3s; }
 .lab-card.is-hot:active {
     filter: brightness(0.94);
     box-shadow: 0 4px 0 rgba(0,0,0,0.5);
@@ -901,22 +825,12 @@ export const mutationCardStyles = `
     filter: brightness(0.52) saturate(0.72) sepia(0.34) hue-rotate(-14deg) contrast(1.08);
 }
 .lab-card.is-poor .lab-wash { opacity: 0.2; }
-.lab-card.is-poor .lab-art-glow { opacity: 0.05; }
 .lab-card.is-poor .lab-shade {
     z-index: 1;
     opacity: 1;
     background: rgba(132, 24, 28, 0.4);
 }
-.lab-card.is-poor .lab-snow {
-    z-index: 2;
-    opacity: 0.55;
-    mix-blend-mode: screen;
-    background-image:
-        repeating-linear-gradient(0deg, rgba(255, 64, 56, 0.14) 0 1px, transparent 1px 6px),
-        url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.42' numOctaves='1' stitchTiles='stitch'/><feColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 0.1  0 0 0 0 0.08  0.5 0 0 0 -0.2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-    background-size: 100% 6px, 180px 180px;
-    animation: lab-snow 1.4s steps(2) infinite;
-}
+.lab-card.is-poor .lab-snow { display: none; }
 .lab-card.is-poor .lab-art {
     z-index: 3;
     filter: saturate(0.9) brightness(0.96) contrast(1.04) drop-shadow(0 6px 0 rgba(0,0,0,0.4));
@@ -928,8 +842,6 @@ export const mutationCardStyles = `
 .lab-card.is-poor .lab-meter,
 .lab-card.is-poor .lab-key { z-index: 6; }
 .lab-card.is-poor .lab-rim { z-index: 4; }
-.lab-card.is-poor .lab-scan,
-.lab-card.is-poor .lab-glint { display: none; }
 .lab-card.is-poor .lab-evolve { opacity: 1; color: #f0b2a8; text-shadow: 0 1px 0 rgba(0,0,0,0.8); }
 .lab-snow {
     position: absolute;
@@ -941,48 +853,37 @@ export const mutationCardStyles = `
 .lab-card.is-max {
     cursor: default;
     box-shadow:
-        0 0 0 2px #fff1b8,
-        0 0 0 6px #e2a01f,
-        0 10px 0 #3a2408,
-        0 0 28px rgba(255, 196, 70, 0.55);
-    filter: saturate(1.15) brightness(1.04);
+        0 0 0 2px #e2a01f,
+        0 8px 0 #3a2408;
 }
 .lab-card.is-max .lab-art {
-    filter: saturate(1.2) brightness(1.08) drop-shadow(0 8px 0 rgba(0,0,0,0.28)) drop-shadow(0 0 12px rgba(255, 200, 80, 0.45));
-    transform: scale(1.06);
+    filter: saturate(1.05) drop-shadow(0 6px 0 rgba(0,0,0,0.28));
 }
-.lab-card.is-max .lab-wash { opacity: 0.45; }
-.lab-card.is-max .lab-sheen {
-    animation: lab-sheen 5.5s ease-in-out infinite;
-    opacity: 0.85;
-    background: linear-gradient(105deg, transparent 38%, rgba(255, 236, 170, 0.55) 50%, transparent 62%);
-}
-.lab-card.is-max.is-legendary .lab-glint { animation: lab-glint 6s ease-in-out infinite; opacity: 0.7; }
-.lab-card.is-max .lab-name { color: #fff6d8; text-shadow: 0 2px 0 rgba(0,0,0,0.65), 0 0 12px rgba(255, 196, 70, 0.65); }
+.lab-card.is-max .lab-wash { opacity: 0.28; }
+.lab-card.is-max .lab-name { color: #fff6d8; text-shadow: 0 2px 0 rgba(0,0,0,0.65); }
 .lab-card.is-max .lab-level strong { color: #ffe08a; }
 .lab-card.is-max .lab-evolve {
     z-index: 6;
     color: #3a2204;
     background: linear-gradient(180deg, #fff8d0, #ffd35a 45%, #e2a01f);
     border-radius: 4px;
-    box-shadow: 0 0 0 2px #fff6cc, 0 0 16px rgba(255, 200, 60, 0.85);
+    box-shadow: 0 0 0 1px #c48820;
     letter-spacing: 0.14em;
 }
 .lab-card.is-max .lab-rim {
-    box-shadow: inset 0 0 0 5px #ffe08a, inset 0 0 18px rgba(255, 196, 70, 0.35);
+    box-shadow: inset 0 0 0 2px #e2a01f;
     opacity: 1;
-    animation: lab-max-breathe 2.8s ease-in-out infinite;
 }
 .lab-card.is-max .lab-meter b { background: linear-gradient(180deg, #fff6d2, #ffe08a); }
 .lab-card.is-bought { animation: lab-buy 0.42s cubic-bezier(.2, 1.4, .3, 1); }
 .lab-card.is-crowning { animation: lab-crown 0.72s cubic-bezier(.2, 1.3, .3, 1); }
 .lab-card.is-crowning .lab-flash { background: radial-gradient(circle at 50% 48%, rgba(255, 236, 170, 0.72), transparent 62%); }
-.lab-card.is-offer .lab-evolve { animation: lab-invite 1.15s ease-in-out infinite; }
+.lab-card.is-offer .lab-evolve { animation: none; }
 .lab-card.is-forced {
     transform: translateY(-8px) scale(1.04);
     filter: drop-shadow(0 0 16px #ff4ad4) drop-shadow(0 12px 0 rgba(0,0,0,0.34));
 }
-.lab-card.is-legendary .lab-name { text-shadow: 0 2px 0 rgba(0,0,0,0.65), 0 0 10px rgba(255, 196, 70, 0.55); }
+.lab-card.is-legendary .lab-name { text-shadow: 0 2px 0 rgba(0,0,0,0.65); }
 .lab-flash, .lab-deny-flash {
     inset: 0;
     animation: lab-flash 0.22s ease forwards;
