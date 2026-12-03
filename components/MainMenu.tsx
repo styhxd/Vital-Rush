@@ -177,10 +177,30 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
     const { isVisible, isPlatinum } = props;
     
     const [showIntro, setShowIntro] = useState(true);
+    const [warm, setWarm] = useState(false);
     const [shout, setShout] = useState(false);
     const [cast, setCast] = useState<'hold' | 'play' | 'set'>('hold');
     const present = useScreenPresence(isVisible && !showIntro);
-    const viruses = useVirusSlots(!showIntro);
+    const viruses = useVirusSlots(warm);
+
+    useEffect(() => {
+        const preload = [BACKGROUND, VIRUS, VITAL_HREF];
+        for (const src of preload) {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = src;
+            img.decode?.().catch(() => {});
+        }
+        const fonts = document.fonts;
+        if (fonts?.load) {
+            void fonts.load('700 96px Impact').catch(() => {});
+            void fonts.load('700 48px "Chakra Petch"').catch(() => {});
+            void fonts.load('500 48px Teko').catch(() => {});
+        }
+        // O logo pinta primeiro. O menu monta no preto, antes do grito, e já está quente quando aparece.
+        const id = window.setTimeout(() => setWarm(true), 360);
+        return () => window.clearTimeout(id);
+    }, []);
 
     useLayoutEffect(() => {
         if (showIntro || !isVisible) return;
@@ -266,15 +286,18 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
         props.onStart();
     };
 
-    // Se a Intro estiver ativa, mostra ela e bloqueia o resto
-    if (showIntro) {
-        return <IntroSequence onComplete={() => setShowIntro(false)} />;
-    }
-
-    if (!present.alive) return null;
+    const menuLive = warm && (isVisible || present.alive);
+    if (!showIntro && !menuLive) return null;
 
     return (
-        <div className={`absolute inset-0 bg-black flex items-center justify-center z-50 overflow-hidden ${present.phase === 'out' ? 'screen-out' : ''}`}>
+        <>
+        {showIntro && <IntroSequence onComplete={() => setShowIntro(false)} />}
+        {menuLive && (
+        <div
+            className={`absolute inset-0 bg-black flex items-center justify-center z-50 overflow-hidden ${!showIntro && present.phase === 'out' ? 'screen-out' : ''}`}
+            aria-hidden={showIntro}
+            style={showIntro ? { pointerEvents: 'none' } : undefined}
+        >
             <style>{`
                 @keyframes vital-breath {
                     0%, 100% { transform: scaleX(1) scaleY(1) rotate(0deg); }
@@ -529,6 +552,8 @@ export const MainMenu: React.FC<MainMenuProps> = (props) => {
                     </div>
                 </div>
         </div>
+        )}
+        </>
     );
 };
 

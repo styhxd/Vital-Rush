@@ -3430,7 +3430,7 @@ export class GameEngine {
       }
       
       if (!this.star) {
-      audioManager.armGun(stats.fireRate * this.organ.fireMul, this.organ.fireMul < 0.6);
+      audioManager.armGun(stats.fireRate, this.organ.fireMul);
       const drum = audioManager.takeDrum();
       const scored = audioManager.organBeatMs() != null;
       const hold = this.isDashing || this.waveStartDelay > 0 || this.organ.charting() || (scored && this.surgeActive);

@@ -71,6 +71,24 @@ export const ADRENALINE_MAX_DURATION = 20;
 // O dano desce na mesma proporção, para o estrago por segundo ficar onde estava.
 export const SHOT_BPM = 135;
 export const SHOT_INTERVAL_MS = 60000 / SHOT_BPM;
+// Dez passos iguais até dobrar. 2^(1/10) é ~7%, e cada passo é um tempo
+// inteiro: a faixa e o tiro usam o mesmo fator, então não existe meio-tempo.
+export const FIRE_STEPS = 10;
+
+export function fireGear(intervalMs: number): number {
+  const speed = SHOT_INTERVAL_MS / Math.max(1, intervalMs);
+  const gear = Math.round(FIRE_STEPS * Math.log2(Math.max(1, Math.min(2, speed))));
+  return Math.max(0, Math.min(FIRE_STEPS, gear));
+}
+
+export function fireInterval(gear: number): number {
+  const step = Math.max(0, Math.min(FIRE_STEPS, gear));
+  return SHOT_INTERVAL_MS / 2 ** (step / FIRE_STEPS);
+}
+
+export function fireTempo(intervalMs: number): number {
+  return 2 ** (fireGear(intervalMs) / FIRE_STEPS);
+}
 const LEGACY_SHOT_MS = 450;
 const LEGACY_DAMAGE = 15;
 
@@ -409,7 +427,7 @@ export const TEXTS: TranslationMap = {
     MONO_HINT: "Turn this on if only one ear of the headphones works. Sounds stop coming from where the fight is.",
     // Upgrades
     UP_MITOSIS_NAME: "RAPID MITOSIS",
-    UP_MITOSIS_DESC: "Fire speed 7% faster",
+    UP_MITOSIS_DESC: "Song and shot climb one locked step (~7%). The last rank doubles them, still on the beat",
     UP_MEMBRANE_NAME: "TITANIUM MEMBRANE",
     UP_MEMBRANE_DESC: "+12% max HP. 5 back every 11s. The shield cuts 5% of a hit",
     UP_ENZYME_NAME: "HYPER ENZYMES",
@@ -735,7 +753,7 @@ export const TEXTS: TranslationMap = {
     MONO_HINT: "Ligue se o fone só toca de um lado. O som deixa de vir de onde a briga está.",
     // Upgrades
     UP_MITOSIS_NAME: "MITOSE RÁPIDA",
-    UP_MITOSIS_DESC: "Velocidade de disparo 7% maior",
+    UP_MITOSIS_DESC: "A música e o tiro sobem juntos um passo (~7%). No último, dobram, e continuam no tempo",
     UP_MEMBRANE_NAME: "MEMBRANA DE TITÂNIO",
     UP_MEMBRANE_DESC: "+12% de vida. Volta 5 a cada 11s. O escudo segura 5% do dano",
     UP_ENZYME_NAME: "HIPER ENZIMAS",
@@ -1061,7 +1079,7 @@ export const TEXTS: TranslationMap = {
     MONO_HINT: "Actívalo si el auricular solo suena de un lado. El sonido deja de venir de donde está la pelea.",
     // Upgrades
     UP_MITOSIS_NAME: "MITOSIS RÁPIDA",
-    UP_MITOSIS_DESC: "Velocidad de disparo un 7% mayor",
+    UP_MITOSIS_DESC: "La música y el disparo suben juntos un paso (~7%). En el último se duplican, siempre a tiempo",
     UP_MEMBRANE_NAME: "MEMBRANA DE TITANIO",
     UP_MEMBRANE_DESC: "+12% de vida. Vuelve 5 cada 11s. El escudo aguanta un 5% del golpe",
     UP_ENZYME_NAME: "HIPER ENZIMAS",
@@ -1313,7 +1331,7 @@ export const UPGRADES: Upgrade[] = [
     costMultiplier: 1.5,
     level: 0,
     maxLevel: 10,
-    apply: (s) => ({ ...s, fireRate: Math.max(140, s.fireRate * 0.93) })
+    apply: (s) => ({ ...s, fireRate: fireInterval(fireGear(s.fireRate) + 1) })
   },
   {
     id: 'enzyme',

@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { audioManager } from '../services/audioManager';
 
 interface IntroSequenceProps {
@@ -33,39 +33,31 @@ const StyhLogo = (props: React.SVGProps<SVGSVGElement>) => (
 
 export const IntroSequence: React.FC<IntroSequenceProps> = ({ onComplete }) => {
     const [phase, setPhase] = useState(0);
+    const done = useRef(onComplete);
+    done.current = onComplete;
 
     useEffect(() => {
-        // Tenta inicializar o audio context silenciosamente se possível,
-        // embora navegadores modernos bloqueiem até interação do usuário.
-        // O efeito visual funcionará independente disso.
-        
+        // O logo não recomeça se o menu, por baixo, terminar de montar.
+        let live = true;
+        const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
         const sequence = async () => {
-            // Phase 0: Start (Black)
-            await new Promise(r => setTimeout(r, 500));
-            
-            // Phase 1: Logo Flicker In
+            await wait(500);
+            if (!live) return;
             setPhase(1);
-            // Simula som de glitch/eletricidade se áudio estiver ativo
-            try { audioManager.playHit(); } catch(e) {}
-            
-            await new Promise(r => setTimeout(r, 800));
-
-            // Phase 2: Pulse / Wait (Texto removido, mas mantemos o som de impacto)
+            try { audioManager.playHit(); } catch { /* o logo segue mudo */ }
+            await wait(800);
+            if (!live) return;
             setPhase(2);
-            try { audioManager.playSurge(); } catch(e) {} // Som de impacto grave
-            
-            await new Promise(r => setTimeout(r, 2000));
-            
-            // Phase 3: Fade Out / Shutdown
+            try { audioManager.playSurge(); } catch { /* o logo segue mudo */ }
+            await wait(2000);
+            if (!live) return;
             setPhase(3);
-            
-            await new Promise(r => setTimeout(r, 800));
-            
-            onComplete();
+            await wait(800);
+            if (live) done.current();
         };
-
-        sequence();
-    }, [onComplete]);
+        void sequence();
+        return () => { live = false; };
+    }, []);
 
     return (
         <div className={`fixed inset-0 z-[1000] bg-black flex items-center justify-center overflow-hidden transition-opacity duration-1000 ${phase === 3 ? 'opacity-0' : 'opacity-100'}`}>

@@ -13,6 +13,7 @@
 import type { OrganId } from '../types';
 import { flushCoin, latchCoin, scheduleCadence, scheduleCoinTick, type CoinVoice } from './coinFeel';
 import { scheduleHurt, scheduleHurtClear, type HurtGrade } from './hurtFeel';
+import { fireTempo } from '../constants';
 import { HEART_BED, LUNG_BED, OrganBed } from './organBed';
 import { STAR_STEPS, playStarDown, playStarFanfare, playStarKill, playStarStep, starBpm } from './starMusic';
 
@@ -1899,9 +1900,8 @@ export class AudioManager {
           this.tempoMul = 1;
           this.tempoBackAt = 0;
       }
-      if (this.currentTrack === 'GAME') {
-          this.cadenceMul += (this.cadenceTarget - this.cadenceMul) * 0.14;
-          if (Math.abs(this.cadenceMul - this.cadenceTarget) < 0.004) this.cadenceMul = this.cadenceTarget;
+      if (this.currentTrack === 'GAME' && this.current16thNote % 16 === 0) {
+          this.cadenceMul = this.cadenceTarget;
       }
       if (this.nextNoteTime < now - 0.2) this.nextNoteTime = now;
       let iterations = 0;
@@ -1930,13 +1930,15 @@ export class AudioManager {
       return score.root * Math.pow(2, semi / 12);
   }
 
-  public armGun(intervalMs: number, rapid = false) {
+  public armGun(intervalMs: number, fireMul = 1) {
+      const rapid = fireMul < 0.6;
       const scored = this.activeBed();
       if (scored && !scored.failed) {
-          this.fireMs = scored.beatMs();
+          scored.setDrive(fireTempo(intervalMs), rapid ? 2 : 1);
+          this.fireMs = scored.shotMs();
           return;
       }
-      const musicMs = Math.max(140, rapid ? intervalMs * 2 : intervalMs);
+      const musicMs = Math.max(140, intervalMs);
       const shotMs = rapid ? musicMs / 2 : musicMs;
       this.fireMs = shotMs;
       this.rapid = rapid;
@@ -1959,7 +1961,7 @@ export class AudioManager {
       let best = { every: held, cadence: 1, err: Infinity };
       for (const every of ladder) {
           const natural = every * (60000 / Math.max(40, baseBpm)) / 4;
-          const cadence = Math.max(0.78, Math.min(1.68, natural / fireMs));
+          const cadence = Math.max(0.78, Math.min(2, natural / fireMs));
           const actual = natural / cadence;
           let err = Math.abs(Math.log(actual / fireMs));
           if (every === held) err -= 0.012;

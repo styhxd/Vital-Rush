@@ -1,10 +1,11 @@
 /**
- * A faixa do órgão em arquivo. O relógio é o do áudio: um tiro por batida.
- * O tempo não muda. Powerup, oxigênio e o pulso da sala não esticam a música.
+ * A faixa do órgão em arquivo. O relógio é a posição do arquivo no áudio.
+ * O tiro cai numa subdivisão inteira desse tempo, sample a sample.
+ * A mitose acelera a própria faixa, num passo travado, e o oxigênio
+ * mete o tiro na colcheia sem criar um segundo relógio.
  * O kick só existe quando o tiro sai. Esquiva, surge e mira vazia não batem.
- * A faixa fica em tempo fixo. Só a camada atual e a seguinte ficam na memória.
- * O loop fecha num número inteiro de compassos.
- * O arquivo é Opus a 256 kbps. O compasso e o começo da batida continuam no lugar.
+ * O loop é o do buffer: o JavaScript não reabre a faixa no meio do compasso.
+ * Só a camada atual e a seguinte ficam na memória.
  */
 
 export type OrganBedSpec = {
@@ -67,11 +68,13 @@ export class OrganBed {
     private musicLevel = 1;
     private readonly beat0: number;
     private beatSec: number;
-    private origin = 0;
-    private originBeat = 0;
-    private nextBeat = 0;
-    private nextTime = 0;
-    private resumeBeat = 0;
+    private span = 0;
+    private rate = 1;
+    private grid = 1;
+    private anchorTime = 0;
+    private anchorFile = 0;
+    private pending: { rate: number; grid: number; when: number } | null = null;
+    private resumeFile = 0;
     private fresh = true;
     private want = false;
     private running = false;
@@ -79,16 +82,23 @@ export class OrganBed {
     private voice: AudioBufferSourceNode | null = null;
     private voiceGain: GainNode | null = null;
     private kicks: AudioBufferSourceNode[] = [];
-    private due: number[] = [];
-    private armed = 0;
+    private claimed = -1;
+    private armedAt = 0;
+    private lastBar = -1;
 
     constructor(private spec: OrganBedSpec) {
         this.beat0 = 60 / spec.bpm;
         this.beatSec = this.beat0;
     }
 
+    /** O tempo da faixa em 1x. O dano usa este, não o passo acelerado. */
     beatMs(): number {
         return this.beatSec * 1000;
+    }
+
+    /** O intervalo real do tiro, já com a mitose e a colcheia do oxigênio. */
+    shotMs(): number {
+        return this.beatSec * 1000 / (this.rate * this.grid);
     }
 
     attach(ctx: AudioContext, music: GainNode, master: GainNode, onBar: (time: number) => void) {
@@ -169,11 +179,14 @@ export class OrganBed {
     }
 
     prepareEntry() {
-        this.resumeBeat = 0;
+        this.resumeFile = 0;
         this.fresh = true;
         this.layerWant = 0;
         this.swapLayer = null;
         this.finale = false;
+        this.pending = null;
+        this.claimed = -1;
+        this.armedAt = 0;
         this.applyFinale();
     }
 
@@ -224,12 +237,13 @@ export class OrganBed {
         }
         if (this.running && this.ctx) {
             const now = this.ctx.currentTime;
-            this.resumeBeat = this.originBeat + (now - this.origin) / this.beatSec;
+            this.resumeFile = this.anchorFile + (now - this.anchorTime) * this.rate;
             this.fresh = false;
         }
         this.running = false;
-        this.due.length = 0;
-        this.armed = 0;
+        this.pending = null;
+        this.claimed = -1;
+        this.armedAt = 0;
         this.releaseBed();
         this.stopVoice(this.ctx ? this.ctx.currentTime : 0);
     }
@@ -282,7 +296,7 @@ export class OrganBed {
         void this.decode(layer).then(() => {
             if (!this.want || token !== this.token || !this.ctx) return;
             this.failed = false;
-            if (!this.voice) this.swapLayer = layer;
+                if (!this.voice) this.ensureVoice();
         }).catch(() => {
             if (token !== this.token) return;
             this.failed = true;
@@ -290,107 +304,188 @@ export class OrganBed {
         });
     }
 
-    /** Segundos até a próxima marcação. O tiro continua saindo na batida, não antes. */
+    /**
+     * A mitose manda o fator (1 a 2). O oxigênio manda 2 tiros por tempo.
+     * Os dois trocam no tempo forte, no mesmo sample da faixa.
+     */
+    setDrive(rate: number, grid: number) {
+        const r = Math.min(2, Math.max(1, rate));
+        const g = grid >= 2 ? 2 : 1;
+        const same = Math.abs(r - this.rate) < 1e-6 && g === this.grid;
+        if (same && !this.pending) return;
+        if (this.pending && Math.abs(this.pending.rate - r) < 1e-6 && this.pending.grid === g) return;
+        const ctx = this.ctx;
+        if (!this.running || !ctx || !this.voice) {
+            this.rate = r;
+            this.grid = g;
+            this.pending = null;
+            return;
+        }
+        const now = ctx.currentTime;
+        if (now < this.anchorTime) {
+            this.rate = r;
+            this.grid = g;
+            this.pending = null;
+            this.voice.playbackRate.cancelScheduledValues(this.anchorTime);
+            this.voice.playbackRate.setValueAtTime(r, this.anchorTime);
+            return;
+        }
+        const when = this.timeOfBeat(Math.ceil(this.beatAt(now) - 1e-4));
+        this.pending = { rate: r, grid: g, when };
+        const param = this.voice.playbackRate;
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(this.rate, now);
+        if (Math.abs(r - this.rate) > 1e-6) param.setValueAtTime(r, when);
+    }
+
+    /** Segundos até a próxima marcação. O tiro sai na batida, não no quadro. */
     pump(): number {
-        const horizon = 0.18;
         if (!this.running || !this.ctx) return 0.08;
         const now = this.ctx.currentTime;
-        if (this.nextTime < now - 0.03) {
-            const beatNow = this.originBeat + (now - this.origin) / this.beatSec;
-            this.nextBeat = Math.ceil(beatNow - 0.0001);
-            this.nextTime = this.timeOf(this.nextBeat);
-            this.due.length = 0;
-        }
-        let guard = 0;
-        while (this.nextTime <= now + horizon && guard++ < 6) {
-            if (this.nextTime >= now - 0.02) this.commit(this.nextTime, this.nextBeat);
-            this.nextBeat += 1;
-            this.nextTime = this.timeOf(this.nextBeat);
-        }
-        const wait = this.nextTime - this.ctx.currentTime - horizon;
-        return Math.max(0.032, Math.min(0.08, wait));
+        this.applyPending(now);
+        this.ensureVoice();
+        this.maybeSwap(now);
+        this.markBars(now);
+        const wait = this.nextShotAt(now) - now;
+        return Math.max(0.03, Math.min(0.08, wait));
     }
 
-    take(): 'kick' | null {
-        if (!this.running || !this.ctx || this.due.length === 0) return null;
+    take(lookahead = 0.022): 'kick' | null {
+        if (!this.running || !this.ctx || !this.voice) return null;
         const now = this.ctx.currentTime;
-        while (this.due.length > 1 && this.due[0] < now - 0.05) this.due.shift();
-        if (this.due[0] > now + 0.016) return null;
-        this.armed = this.due.shift() ?? 0;
-        return this.armed ? 'kick' : null;
+        this.applyPending(now);
+        const late = this.period() * 0.35;
+        const t = this.nextShotAt(now - late);
+        if (t > now + lookahead) return null;
+        if (t <= this.claimed + 1e-4) return null;
+        this.claimed = t;
+        this.armedAt = t;
+        return 'kick';
     }
 
-    /** O tiro saiu. O kick nasce agora, no mesmo instante do projétil. */
+    /** O tiro saiu. O kick nasce no sample da batida, mesmo que o quadro tenha chegado antes. */
     strike() {
-        if (!this.ctx || !this.armed) return;
-        this.armed = 0;
-        const when = this.ctx.currentTime;
+        if (!this.ctx || !this.armedAt) return;
+        const when = Math.max(this.ctx.currentTime, this.armedAt);
+        this.armedAt = 0;
         this.kick(when);
         this.duck(when);
     }
 
     /** A batida passou sem tiro: esquiva, surge, ou ninguém na mira. */
     cancelStrike() {
-        this.armed = 0;
-        if (this.ctx) this.stopKicks(this.ctx.currentTime);
+        this.armedAt = 0;
     }
 
     private go() {
         const ctx = this.ctx;
         if (!ctx) return;
-        const when = ctx.currentTime + 0.04;
-        const beat = this.fresh ? 0 : Math.ceil(this.resumeBeat - 1e-4);
+        const when = ctx.currentTime + 0.05;
+        const file = this.fresh ? 0 : this.resumeFile;
         this.fresh = false;
-        this.origin = when;
-        this.originBeat = beat;
-        this.nextBeat = beat;
-        this.nextTime = when;
+        this.anchorTime = when;
+        this.anchorFile = file;
+        this.claimed = -1;
+        this.armedAt = 0;
+        this.pending = null;
+        this.lastBar = Math.floor((file / this.beatSec) / 4) - 1;
         this.running = true;
         this.stopVoice(when);
-        this.pump();
+        this.ensureVoice();
     }
 
-    private timeOf(beat: number): number {
-        return this.origin + (beat - this.originBeat) * this.beatSec;
+    private beatAt(t: number): number {
+        return (this.anchorFile + (t - this.anchorTime) * this.rate) / this.beatSec;
     }
 
-    private commit(time: number, beat: number) {
+    private timeOfBeat(beat: number): number {
+        return this.anchorTime + (beat * this.beatSec - this.anchorFile) / this.rate;
+    }
+
+    private period(): number {
+        return this.beatSec / (this.rate * this.grid);
+    }
+
+    private nextShotAt(t: number): number {
+        const step = 1 / this.grid;
+        const n = Math.ceil(this.beatAt(t) / step - 1e-6);
+        return this.timeOfBeat(n * step);
+    }
+
+    private applyPending(now: number) {
+        const pending = this.pending;
+        if (!pending || now + 0.0004 < pending.when) return;
+        const beat = Math.round(this.beatAt(pending.when));
+        this.anchorFile = beat * this.beatSec;
+        this.anchorTime = pending.when;
+        this.rate = pending.rate;
+        this.grid = pending.grid;
+        this.pending = null;
+    }
+
+    private wrap(file: number): number {
+        const span = this.span || this.spec.loopBeats * this.beatSec;
+        if (span <= 0) return 0;
+        const m = file % span;
+        return m < 0 ? m + span : m;
+    }
+
+    private ensureVoice() {
         const ctx = this.ctx;
-        if (!ctx) return;
-        const when = time < ctx.currentTime ? ctx.currentTime + 0.005 : time;
-        const wanted = this.swapLayer ?? this.layerHave;
-        const ready = this.decoded[wanted];
-        const layer = ready ? wanted : this.layerHave;
+        if (!ctx || this.voice || !this.running) return;
+        const layer = this.swapLayer ?? this.layerWant;
         const buffer = this.decoded[layer];
-        const loopBeats = this.spec.loopBeats;
-        const wrapped = ((beat % loopBeats) + loopBeats) % loopBeats;
-        const loopEdge = wrapped === 0 && this.voice !== null && beat !== this.originBeat;
-        const layerChanged = !!ready && this.swapLayer !== null && layer !== this.layerHave;
-        if (buffer && (!this.voice || layerChanged || loopEdge)) {
-            const fade = !this.voice ? 0.02 : layerChanged ? 0.09 : 0.012;
-            if (layerChanged || this.swapLayer === null || layer === wanted) this.swapLayer = null;
-            this.layerHave = layer;
-            this.origin = when;
-            this.originBeat = beat;
-            this.spawn(when, beat, buffer, fade);
+        if (!buffer) {
+            this.swapLayer = layer;
+            return;
         }
-        if (((beat % 4) + 4) % 4 === 0) this.onBar?.(when);
-        this.due.push(when);
-        if (this.due.length > 8) this.due.splice(0, this.due.length - 8);
+        let when = this.anchorTime;
+        if (when < ctx.currentTime + 0.005) {
+            when = ctx.currentTime + 0.03;
+            this.anchorTime = when;
+        }
+        this.spawn(when, buffer, layer, 0.02);
+        this.swapLayer = null;
     }
 
-    private spawn(time: number, beat: number, buffer: AudioBuffer, fade: number) {
+    private maybeSwap(now: number) {
+        if (this.swapLayer === null || !this.voice) return;
+        const layer = this.swapLayer;
+        const buffer = this.decoded[layer];
+        if (!buffer) return;
+        const when = this.timeOfBeat(Math.ceil(this.beatAt(now) - 1e-4));
+        if (when > now + 0.12) return;
+        this.spawn(when, buffer, layer, 0.04);
+        this.swapLayer = null;
+    }
+
+    private markBars(now: number) {
+        const bar = Math.floor(this.beatAt(now) / 4);
+        if (bar < 0 || bar <= this.lastBar) return;
+        this.onBar?.(this.timeOfBeat(bar * 4));
+        this.lastBar = bar;
+    }
+
+    private spawn(time: number, buffer: AudioBuffer, layer: number, fade: number) {
         const ctx = this.ctx;
         const bed = this.bed;
         if (!ctx || !bed) return;
+        if (!this.span) {
+            this.span = buffer.duration;
+            this.beatSec = buffer.duration / this.spec.loopBeats;
+        }
         const src = ctx.createBufferSource();
         const gain = ctx.createGain();
         src.buffer = buffer;
         src.loop = true;
-        src.playbackRate.value = 1;
-        const loopBeats = this.spec.loopBeats;
-        const wrapped = ((beat % loopBeats) + loopBeats) % loopBeats;
-        const offset = Math.min(Math.max(0, buffer.duration - 0.001), wrapped * this.beatSec);
+        const pending = this.pending;
+        const rateAtStart = pending && pending.when <= time + 0.0004 ? pending.rate : this.rate;
+        src.playbackRate.setValueAtTime(rateAtStart, time);
+        if (pending && pending.when > time + 0.001 && Math.abs(pending.rate - rateAtStart) > 1e-6) {
+            src.playbackRate.setValueAtTime(pending.rate, pending.when);
+        }
+        const file = this.anchorFile + (time - this.anchorTime) * this.rate;
+        const offset = Math.min(this.wrap(file), Math.max(0, buffer.duration - 0.001));
         gain.gain.setValueAtTime(0.0001, time);
         gain.gain.linearRampToValueAtTime(1, time + fade);
         src.connect(gain);
@@ -400,6 +495,7 @@ export class OrganBed {
         const prevGain = this.voiceGain;
         this.voice = src;
         this.voiceGain = gain;
+        this.layerHave = layer;
         if (prev && prevGain) {
             prevGain.gain.cancelScheduledValues(time);
             prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), time);
@@ -466,8 +562,9 @@ export class OrganBed {
         const bed = this.bed;
         if (!bed) return;
         const at = time;
-        const depth = this.finale ? (this.spec.air ? 0.62 : 0.55) : 0.84;
-        const back = Math.min(0.09, this.beatSec * 0.34);
+        const crowded = this.grid > 1 || this.rate > 1.2;
+        const depth = crowded ? 0.9 : this.finale ? (this.spec.air ? 0.62 : 0.55) : 0.84;
+        const back = Math.min(0.05, this.period() * 0.32);
         const g = bed.gain;
         // A batida anterior já voltou a 1. Limpar a lista evita o áudio andar num histórico enorme.
         g.cancelScheduledValues(at);
@@ -560,10 +657,9 @@ export class OrganBed {
             });
             this.decoded[index] = buffer;
             this.rawJobs[index] = null;
-            if (!this.running) {
-                const natural = this.spec.loopBeats * this.beat0;
-                const drift = Math.abs(buffer.duration - natural);
-                this.beatSec = drift < 0.005 ? this.beat0 : buffer.duration / this.spec.loopBeats;
+            if (!this.running && !this.span) {
+                this.span = buffer.duration;
+                this.beatSec = buffer.duration / this.spec.loopBeats;
             }
             this.keepLoaded();
             return buffer;
@@ -639,33 +735,42 @@ export class OrganBed {
         return impulse;
     }
 
-    /** O pico está na primeira amostra. Um seno que nasce em zero soa atrasado. */
+    /**
+     * Tiro, não 808. O estalo está na primeira amostra, o corpo grave fica
+     * curto para a colcheia não virar lama, e o peso de baixo continua.
+     */
     private renderKick() {
         const ctx = this.ctx;
         if (!ctx) return;
         const sr = 44100;
-        const n = Math.floor(sr * 0.1);
+        const n = Math.floor(sr * 0.068);
         const buf = ctx.createBuffer(1, n, sr);
         const out = buf.getChannelData(0);
         const raw = new Float32Array(n);
         let phase = Math.PI / 2;
+        let color = 0;
         let peak = 0;
         for (let i = 0; i < n; i++) {
             const t = i / sr;
-            const body = Math.sin(phase) * Math.exp(-t / 0.036);
-            const f = 46 + 150 * Math.exp(-t / 0.016);
+            const white = Math.random() * 2 - 1;
+            color = color * 0.35 + white * 0.65;
+            const crack = color * Math.exp(-t / 0.0032);
+            const snap = white * Math.exp(-t / 0.011);
+            const f = 70 + 240 * Math.exp(-t / 0.009);
+            const body = Math.sin(phase) * Math.exp(-t / 0.022);
             phase += (2 * Math.PI * f) / sr;
-            const sub = Math.sin(Math.PI / 2 + 2 * Math.PI * 50 * t) * Math.exp(-t / 0.05);
-            const clickT = 0.0022;
-            const click = t < clickT ? (Math.random() * 2 - 1) * (1 - t / clickT) ** 1.3 : 0;
-            const s = body * 0.7 + sub * 0.36 + click * 0.95;
-            raw[i] = s;
-            if (Math.abs(s) > peak) peak = Math.abs(s);
+            const sub = Math.sin(Math.PI / 2 + 2 * Math.PI * 48 * t) * Math.exp(-t / 0.034);
+            const s = crack * 0.92 + snap * 0.28 + body * 0.5 + sub * 0.4;
+            raw[i] = Math.tanh(s * 1.35);
+            if (Math.abs(raw[i]) > peak) peak = Math.abs(raw[i]);
         }
+        raw[0] += peak;
+        peak = 0;
+        for (let i = 0; i < n; i++) if (Math.abs(raw[i]) > peak) peak = Math.abs(raw[i]);
         const g = peak > 0 ? 0.94 / peak : 1;
         for (let i = 0; i < n; i++) out[i] = raw[i] * g;
-        this.kickSoft = this.gainCopy(buf, 0.92);
-        this.kickHard = this.gainCopy(buf, 1.05);
+        this.kickSoft = this.gainCopy(buf, 0.9);
+        this.kickHard = this.gainCopy(buf, 1.08);
     }
 
     /** O mesmo kick, com o ganho que antes nascia num nó novo a cada tiro. */
