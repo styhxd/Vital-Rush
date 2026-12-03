@@ -236,8 +236,7 @@ export class OrganBed {
             pokeDecode();
         }
         if (this.running && this.ctx) {
-            const now = this.ctx.currentTime;
-            this.resumeFile = this.anchorFile + (now - this.anchorTime) * this.rate;
+            this.resumeFile = this.fileAt(this.ctx.currentTime);
             this.fresh = false;
         }
         this.running = false;
@@ -330,7 +329,12 @@ export class OrganBed {
             this.voice.playbackRate.setValueAtTime(r, this.anchorTime);
             return;
         }
-        const when = this.timeOfBeat(Math.ceil(this.beatAt(now) - 1e-4));
+        let beat = Math.ceil(this.beatAt(now) - 1e-4);
+        let when = this.timeOfBeat(beat);
+        if (when < now + 0.012) {
+            beat += 1;
+            when = this.timeOfBeat(beat);
+        }
         this.pending = { rate: r, grid: g, when };
         const param = this.voice.playbackRate;
         param.cancelScheduledValues(now);
@@ -350,14 +354,20 @@ export class OrganBed {
         return Math.max(0.03, Math.min(0.08, wait));
     }
 
-    take(lookahead = 0.022): 'kick' | null {
+    take(lookahead = 0.024): 'kick' | null {
         if (!this.running || !this.ctx || !this.voice) return null;
         const now = this.ctx.currentTime;
         this.applyPending(now);
-        const late = this.period() * 0.35;
-        const t = this.nextShotAt(now - late);
-        if (t > now + lookahead) return null;
-        if (t <= this.claimed + 1e-4) return null;
+        // 8 ms é o atraso que ainda cabe no ataque. Passou disso, o slot morre em silêncio.
+        const grace = 0.008;
+        let t = this.claimed < 0 ? this.nextShotAt(now - grace) : this.nextShotAt(this.claimed + 1e-4);
+        for (let i = 0; i < 8 && t < now - grace; i++) {
+            this.claimed = t;
+            const next = this.nextShotAt(t + 1e-4);
+            if (next <= t) return null;
+            t = next;
+        }
+        if (t > now + lookahead || t < now - grace) return null;
         this.claimed = t;
         this.armedAt = t;
         return 'kick';
@@ -394,12 +404,31 @@ export class OrganBed {
         this.ensureVoice();
     }
 
+    /** Segundos de arquivo. A troca de tempo entra na conta antes de ser cravada. */
+    private fileAt(t: number): number {
+        const pending = this.pending;
+        if (!pending || t < pending.when) {
+            return this.anchorFile + (t - this.anchorTime) * this.rate;
+        }
+        const atChange = this.anchorFile + (pending.when - this.anchorTime) * this.rate;
+        return atChange + (t - pending.when) * pending.rate;
+    }
+
+    private gridAt(t: number): number {
+        return this.pending && t >= this.pending.when ? this.pending.grid : this.grid;
+    }
+
     private beatAt(t: number): number {
-        return (this.anchorFile + (t - this.anchorTime) * this.rate) / this.beatSec;
+        return this.fileAt(t) / this.beatSec;
     }
 
     private timeOfBeat(beat: number): number {
-        return this.anchorTime + (beat * this.beatSec - this.anchorFile) / this.rate;
+        const file = beat * this.beatSec;
+        const pending = this.pending;
+        if (!pending) return this.anchorTime + (file - this.anchorFile) / this.rate;
+        const atChange = this.anchorFile + (pending.when - this.anchorTime) * this.rate;
+        if (file <= atChange) return this.anchorTime + (file - this.anchorFile) / this.rate;
+        return pending.when + (file - atChange) / pending.rate;
     }
 
     private period(): number {
@@ -407,7 +436,15 @@ export class OrganBed {
     }
 
     private nextShotAt(t: number): number {
-        const step = 1 / this.grid;
+        const pending = this.pending;
+        if (pending && t < pending.when) {
+            const step = 1 / this.grid;
+            const n = Math.ceil(this.beatAt(t) / step - 1e-6);
+            const shot = this.timeOfBeat(n * step);
+            if (shot < pending.when - 1e-4) return shot;
+            return pending.when;
+        }
+        const step = 1 / this.gridAt(t);
         const n = Math.ceil(this.beatAt(t) / step - 1e-6);
         return this.timeOfBeat(n * step);
     }
@@ -484,8 +521,7 @@ export class OrganBed {
         if (pending && pending.when > time + 0.001 && Math.abs(pending.rate - rateAtStart) > 1e-6) {
             src.playbackRate.setValueAtTime(pending.rate, pending.when);
         }
-        const file = this.anchorFile + (time - this.anchorTime) * this.rate;
-        const offset = Math.min(this.wrap(file), Math.max(0, buffer.duration - 0.001));
+        const offset = Math.min(this.wrap(this.fileAt(time)), Math.max(0, buffer.duration - 0.001));
         gain.gain.setValueAtTime(0.0001, time);
         gain.gain.linearRampToValueAtTime(1, time + fade);
         src.connect(gain);
