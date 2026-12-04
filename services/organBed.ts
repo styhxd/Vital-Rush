@@ -1,12 +1,18 @@
 /**
- * A faixa do órgão em arquivo. O relógio é a posição do arquivo no áudio.
- * O tiro cai numa subdivisão inteira desse tempo, sample a sample.
+ * A faixa do órgão em arquivo. O relógio é a posição do arquivo no áudio,
+ * numa conta fechada: não soma quadro a quadro.
+ * O tiro cai numa subdivisão inteira desse tempo. O clique é marcado
+ * antes da batida; o projétil só nasce quando o som chega no ouvido.
  * A mitose acelera a própria faixa, num passo travado, e o oxigênio
  * mete o tiro na colcheia sem criar um segundo relógio.
  * O kick só existe quando o tiro sai. Esquiva, surge e mira vazia não batem.
  * O loop é o do buffer: o JavaScript não reabre a faixa no meio do compasso.
+ * O bounce começa no tempo forte. A fase fica nele: um detector ruidoso
+ * não empurra o tiro para o meio do compasso.
  * Só a camada atual e a seguinte ficam na memória.
  */
+
+import { beatAt, fileAt, heardDelay, nextShotAt, timeOfBeat, wrapDelta, type BeatClock } from './beatClock';
 
 export type OrganBedSpec = {
     bpm: number;
@@ -14,6 +20,8 @@ export type OrganBedSpec = {
     urls: string[];
     /** A sexta onda: câmara escura no coração e no fígado, ar claro no pulmão. */
     air: boolean;
+    /** Onde o ataque cai dentro do arquivo, em ms, uma entrada por camada. */
+    attackMs: number[];
 };
 
 export const HEART_BED: OrganBedSpec = {
@@ -23,6 +31,7 @@ export const HEART_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/heart/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: false,
+    attackMs: [0, 0, 0, 0, 0],
 };
 
 export const LUNG_BED: OrganBedSpec = {
@@ -32,6 +41,7 @@ export const LUNG_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/lung/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: true,
+    attackMs: [0, 0, 0, 0, 0],
 };
 
 export const LIVER_BED: OrganBedSpec = {
@@ -41,6 +51,7 @@ export const LIVER_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/liver/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: false,
+    attackMs: [0, 0, 0, 0, 0],
 };
 
 export class OrganBed {
@@ -93,13 +104,19 @@ export class OrganBed {
     private voice: AudioBufferSourceNode | null = null;
     private voiceGain: GainNode | null = null;
     private kicks: AudioBufferSourceNode[] = [];
+    private planned: { src: AudioBufferSourceNode; at: number }[] = [];
     private claimed = -1;
     private armedAt = 0;
     private lastBar = -1;
+    private phase = 0;
+    private home = 0;
+    private segments: { t: number; file: number; rate: number }[] = [];
 
     constructor(private spec: OrganBedSpec) {
         this.beat0 = 60 / spec.bpm;
         this.beatSec = this.beat0;
+        this.home = this.attackOf(0);
+        this.phase = this.home;
     }
 
     /** O tempo da faixa em 1x. O dano usa este, não o passo acelerado. */
@@ -110,6 +127,18 @@ export class OrganBed {
     /** O intervalo real do tiro, já com a mitose e a colcheia do oxigênio. */
     shotMs(): number {
         return this.beatSec * 1000 / (this.rate * this.grid);
+    }
+
+    /** O instante do tiro que o quadro acabou de reservar, no relógio do áudio. */
+    shotWhen(): number {
+        return this.armedAt;
+    }
+
+    /** O agora que o ouvido escuta. O desenho espera este, não o render. */
+    heardNow(): number {
+        const ctx = this.ctx;
+        if (!ctx) return 0;
+        return ctx.currentTime - heardDelay(ctx.outputLatency, ctx.baseLatency);
     }
 
     attach(ctx: AudioContext, music: GainNode, master: GainNode, onBar: (time: number) => void) {
@@ -206,6 +235,7 @@ export class OrganBed {
         this.pending = null;
         this.claimed = -1;
         this.armedAt = 0;
+        this.pinPhase(0);
         this.applyFinale();
     }
 
@@ -262,6 +292,7 @@ export class OrganBed {
         this.pending = null;
         this.claimed = -1;
         this.armedAt = 0;
+        this.segments = [];
         this.releaseBed();
         this.stopVoice(this.ctx ? this.ctx.currentTime : 0);
     }
@@ -354,6 +385,7 @@ export class OrganBed {
             this.pending = null;
             this.voice.playbackRate.cancelScheduledValues(this.anchorTime);
             this.voice.playbackRate.setValueAtTime(r, this.anchorTime);
+            if (this.segments.length) this.segments = [{ t: this.anchorTime, file: this.anchorFile, rate: r }];
             return;
         }
         let beat = Math.ceil(this.beatAt(now) - 1e-4);
@@ -363,6 +395,7 @@ export class OrganBed {
             when = this.timeOfBeat(beat);
         }
         this.pending = { rate: r, grid: g, when };
+        this.noteSegment(when, r);
         const param = this.voice.playbackRate;
         param.cancelScheduledValues(now);
         param.setValueAtTime(this.rate, now);
@@ -377,17 +410,19 @@ export class OrganBed {
         this.ensureVoice();
         this.maybeSwap(now);
         this.markBars(now);
+        this.guardClock(now);
         const wait = this.nextShotAt(now) - now;
         return Math.max(0.03, Math.min(0.08, wait));
     }
 
-    take(lookahead = 0.032): 'kick' | null {
+    take(lookahead = 0.12): 'kick' | null {
         if (!this.running || !this.ctx || !this.voice) return null;
         const now = this.ctx.currentTime;
         this.applyPending(now);
-        // O quadro pega o slot cedo e o kick fica marcado na batida.
-        // 5 ms atrasado ainda entra. Mais que isso vira flam com a faixa e morre em silêncio.
-        const grace = 0.005;
+        this.guardClock(now);
+        // O quadro reserva cedo o bastante para o clique entrar na fila do áudio.
+        // 12 ms atrasado ainda sai agora. Mais que isso flambeia com a faixa e cai fora.
+        const grace = 0.012;
         let t = this.claimed < 0 ? this.nextShotAt(now - grace) : this.nextShotAt(this.claimed + 1e-4);
         for (let i = 0; i < 8 && t < now - grace; i++) {
             this.claimed = t;
@@ -401,18 +436,22 @@ export class OrganBed {
         return 'kick';
     }
 
-    /** O tiro saiu. O kick nasce no sample da batida, mesmo que o quadro tenha chegado antes. */
+    /** O tiro saiu. O kick fica marcado na batida, não na hora em que o quadro acordou. */
     strike() {
         if (!this.ctx || !this.armedAt) return;
-        const when = Math.max(this.ctx.currentTime, this.armedAt);
+        const want = this.armedAt;
+        const now = this.ctx.currentTime;
         this.armedAt = 0;
+        if (want < now - 0.015) return;
+        const when = Math.max(now, want);
         this.kick(when);
         this.duck(when);
     }
 
-    /** A batida passou sem tiro: esquiva, surge, ou ninguém na mira. */
+    /** A batida passou sem tiro: esquiva, surge, menu, ou ninguém na mira. */
     cancelStrike() {
         this.armedAt = 0;
+        this.dropFutureKicks();
     }
 
     private go() {
@@ -423,40 +462,40 @@ export class OrganBed {
         this.fresh = false;
         this.anchorTime = when;
         this.anchorFile = file;
+        this.pinPhase(this.layerWant);
         this.claimed = -1;
         this.armedAt = 0;
         this.pending = null;
-        this.lastBar = Math.floor((file / this.beatSec) / 4) - 1;
+        this.segments = [];
+        this.lastBar = Math.floor(this.beatAt(when) / 4) - 1;
         this.running = true;
         this.stopVoice(when);
         this.ensureVoice();
     }
 
-    /** Segundos de arquivo. A troca de tempo entra na conta antes de ser cravada. */
-    private fileAt(t: number): number {
-        const pending = this.pending;
-        if (!pending || t < pending.when) {
-            return this.anchorFile + (t - this.anchorTime) * this.rate;
-        }
-        const atChange = this.anchorFile + (pending.when - this.anchorTime) * this.rate;
-        return atChange + (t - pending.when) * pending.rate;
+    private clock(): BeatClock {
+        return {
+            anchorTime: this.anchorTime,
+            anchorFile: this.anchorFile,
+            beatSec: this.beatSec,
+            rate: this.rate,
+            grid: this.grid,
+            phase: this.phase,
+            pending: this.pending,
+        };
     }
 
-    private gridAt(t: number): number {
-        return this.pending && t >= this.pending.when ? this.pending.grid : this.grid;
+    /** Segundos de arquivo. A troca de tempo entra na conta antes de ser cravada. */
+    private fileAt(t: number): number {
+        return fileAt(this.clock(), t);
     }
 
     private beatAt(t: number): number {
-        return this.fileAt(t) / this.beatSec;
+        return beatAt(this.clock(), t);
     }
 
     private timeOfBeat(beat: number): number {
-        const file = beat * this.beatSec;
-        const pending = this.pending;
-        if (!pending) return this.anchorTime + (file - this.anchorFile) / this.rate;
-        const atChange = this.anchorFile + (pending.when - this.anchorTime) * this.rate;
-        if (file <= atChange) return this.anchorTime + (file - this.anchorFile) / this.rate;
-        return pending.when + (file - atChange) / pending.rate;
+        return timeOfBeat(this.clock(), beat);
     }
 
     private period(): number {
@@ -464,25 +503,73 @@ export class OrganBed {
     }
 
     private nextShotAt(t: number): number {
-        const pending = this.pending;
-        if (pending && t < pending.when) {
-            const step = 1 / this.grid;
-            const n = Math.ceil(this.beatAt(t) / step - 1e-6);
-            const shot = this.timeOfBeat(n * step);
-            if (shot < pending.when - 1e-4) return shot;
-            return pending.when;
+        return nextShotAt(this.clock(), t);
+    }
+
+    /** O mesmo instante em que o playbackRate muda. O vigia usa esta lista, não um segundo relógio. */
+    private noteSegment(t: number, rate: number) {
+        const file = this.trueFile(t);
+        const last = this.segments[this.segments.length - 1];
+        if (last && Math.abs(last.t - t) < 1e-4) {
+            last.rate = rate;
+            last.file = file;
+            return;
         }
-        const step = 1 / this.gridAt(t);
-        const n = Math.ceil(this.beatAt(t) / step - 1e-6);
-        return this.timeOfBeat(n * step);
+        this.segments.push({ t, file, rate });
+        if (this.segments.length > 8) this.segments.splice(0, this.segments.length - 8);
+    }
+
+    private trueFile(t: number): number {
+        const segs = this.segments;
+        if (!segs.length) return this.fileAt(t);
+        let i = segs.length - 1;
+        while (i > 0 && segs[i].t > t) i--;
+        const s = segs[i];
+        return s.file + (t - s.t) * s.rate;
+    }
+
+    /** O ataque medido da camada, em segundos de arquivo. */
+    private attackOf(layer: number): number {
+        const list = this.spec.attackMs;
+        const ms = list[layer] ?? list[0] ?? 0;
+        return Number.isFinite(ms) ? Math.max(0, ms) / 1000 : 0;
+    }
+
+    /** A fase volta para o ataque da camada. Nada em runtime empurra ela. */
+    private pinPhase(layer: number) {
+        const home = this.attackOf(layer);
+        this.home = home;
+        this.phase = home;
+    }
+
+    /** Se a conta e a voz divergirem, a voz manda. A fase medida não se mexe. */
+    private guardClock(now: number) {
+        if (!(this.beatSec > 0.05)) this.beatSec = this.beat0;
+        if (Math.abs(this.phase - this.home) > 0.0008) this.phase = this.home;
+        const voice = this.voice;
+        if (voice && !this.pending) {
+            const live = voice.playbackRate.value;
+            if (Number.isFinite(live) && Math.abs(live - this.rate) > 0.03) {
+                voice.playbackRate.setValueAtTime(this.rate, now);
+            }
+        }
+        if (!voice || !this.segments.length) return;
+        const span = this.span || this.spec.loopBeats * this.beatSec;
+        const err = wrapDelta(this.trueFile(now), this.fileAt(now), span);
+        if (!Number.isFinite(err) || Math.abs(err) < 0.004) return;
+        this.anchorTime = now;
+        this.anchorFile = this.trueFile(now);
+        const passed = this.timeOfBeat(Math.floor(this.beatAt(now) + 1e-6));
+        this.claimed = passed <= now ? passed : now;
     }
 
     private applyPending(now: number) {
         const pending = this.pending;
         if (!pending || now + 0.0004 < pending.when) return;
-        const beat = Math.round(this.beatAt(pending.when));
-        this.anchorFile = beat * this.beatSec;
-        this.anchorTime = pending.when;
+        const when = pending.when;
+        const file = this.fileAt(when);
+        this.anchorFile = file;
+        this.anchorTime = when;
         this.rate = pending.rate;
         this.grid = pending.grid;
         this.pending = null;
@@ -569,12 +656,15 @@ export class OrganBed {
         gain.gain.linearRampToValueAtTime(1, time + fade);
         src.connect(gain);
         gain.connect(bed);
-        try { src.start(time, offset); } catch { return; }
         const prev = this.voice;
+        try { src.start(time, offset); } catch { return; }
+        this.segments = [{ t: time, file: offset, rate: rateAtStart }];
+        if (pending && pending.when > time + 0.001) this.noteSegment(pending.when, pending.rate);
         const prevGain = this.voiceGain;
         this.voice = src;
         this.voiceGain = gain;
         this.layerHave = layer;
+        this.pinPhase(layer);
         if (prev && prevGain) {
             prevGain.gain.cancelScheduledValues(time);
             prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), time);
@@ -614,10 +704,14 @@ export class OrganBed {
         src.buffer = buf;
         src.connect(dest);
         try { src.start(time); } catch { /* contexto fechado */ }
+        const planned = { src, at: time };
+        this.planned.push(planned);
         src.onended = () => {
             try { src.disconnect(); } catch { /* já solto */ }
             const index = this.kicks.indexOf(src);
             if (index >= 0) this.kicks.splice(index, 1);
+            const mark = this.planned.indexOf(planned);
+            if (mark >= 0) this.planned.splice(mark, 1);
         };
         this.kicks.push(src);
         if (this.kicks.length > 12) {
@@ -630,11 +724,37 @@ export class OrganBed {
 
     private stopKicks(at: number) {
         const t = Math.max(at, this.ctx?.currentTime ?? at);
+        this.planned = [];
         const live = this.kicks.splice(0, this.kicks.length);
         for (const src of live) {
             try { src.onended = null; src.stop(t); } catch { /* já tocou */ }
             try { src.disconnect(); } catch { /* já solto */ }
         }
+    }
+
+    /** Um clique marcado e ainda não renderizado morre aqui. O que já saiu fica. */
+    private dropFutureKicks() {
+        const now = this.ctx?.currentTime ?? 0;
+        const bed = this.bed;
+        let dropped = false;
+        const keep: { src: AudioBufferSourceNode; at: number }[] = [];
+        for (const item of this.planned) {
+            if (item.at <= now + 0.004) {
+                keep.push(item);
+                continue;
+            }
+            dropped = true;
+            try { item.src.onended = null; item.src.stop(); } catch { /* ainda na fila */ }
+            try { item.src.disconnect(); } catch { /* já solto */ }
+            const index = this.kicks.indexOf(item.src);
+            if (index >= 0) this.kicks.splice(index, 1);
+        }
+        this.planned = keep;
+        if (!dropped || !bed || !this.ctx) return;
+        const g = bed.gain;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(Math.max(0.0001, g.value), now);
+        g.linearRampToValueAtTime(1, now + 0.03);
     }
 
     private duck(time: number) {

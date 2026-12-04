@@ -1446,7 +1446,9 @@ export const Game: React.FC = () => {
           gameState === GameState.MANUAL ||
           gameState === GameState.ACHIEVEMENTS ||
           gameState === GameState.RANKING;
-      audioManager.setRunMuffle(covered && gameState !== GameState.MENU);
+      const muffled = covered && gameState !== GameState.MENU;
+      if (muffled) engineRef.current?.dropArmedShot();
+      audioManager.setRunMuffle(muffled);
   }, [gameState, isPaused, lymphOn, serum, showBossIntro]);
 
   // --- ROTAÇÃO AUTOMÁTICA VISUAL ---

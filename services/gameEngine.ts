@@ -245,6 +245,7 @@ export class GameEngine {
   
   // NOVO: Controle de atraso inicial da onda (para tutoriais)
   public waveStartDelay: number = 0;
+  private armedShot: { at: number; drum: DrumHit } | null = null;
 
   public inputVector: Vector2 = { x: 0, y: 0 };
   private bloodFlow: Vector2 = { x: -0.35, y: 0 };
@@ -2947,12 +2948,14 @@ export class GameEngine {
   public update(dt: number, stats: PlayerStats, onWaveClear: () => void, onGameOver: () => void, onLifeLost: () => void, onBossSpawn?: () => void) {
     if (dt > 32) dt = 32;
     if (this.bossCard || this.organ.charting()) {
+        this.dropArmedShot();
         audioManager.pumpCoins();
         this.tickPresentation(dt);
         return;
     }
 
     if (this.lymphOpen) {
+        this.dropArmedShot();
         this.isLowQuality = this.leanGraphics;
         this.time += dt;
         this.adrenalineActive = false;
@@ -2972,6 +2975,7 @@ export class GameEngine {
     if (this.hitStopTimer > 0) {
         this.hitStopTimer -= (dt / 1000);
         audioManager.pumpCoins();
+        if (!this.star) this.resolveBeatShot(stats);
         return;
     }
 
@@ -3429,26 +3433,7 @@ export class GameEngine {
         this.regenTimer = 0;
       }
       
-      if (!this.star) {
-      audioManager.armGun(stats.fireRate, this.organ.fireMul);
-      const drum = audioManager.takeDrum();
-      const scored = audioManager.organBeatMs() != null;
-      const hold = this.isDashing || this.waveStartDelay > 0 || this.organ.charting() || (scored && this.surgeActive);
-      if (scored && (this.isDashing || this.surgeActive)) audioManager.skipShot();
-      else if (drum && !hold) {
-        const target = this.findTarget();
-        if (target) {
-          this.shoot(target, stats, drum);
-        } else {
-          if (scored) audioManager.skipShot();
-          if (this.sessionStats.timePlayed > 30 && this.sessionStats.bulletsFired === 0) {
-            achievementManager.track('pacifist', 30);
-          }
-        }
-      } else if (drum && scored) {
-        audioManager.skipShot();
-      }
-      }
+      if (!this.star) this.resolveBeatShot(stats);
       
       this.entities.forEach(e => {
           if (e.type === EntityType.ACID_POOL && e.active && !e.id.startsWith('plaque_') && !e.id.startsWith('bile_')) {
@@ -4462,6 +4447,64 @@ export class GameEngine {
       this.ctx.fillStyle = '#ffe7a8';
       this.ctx.fillText(tag, x, lyLabel + 1);
       this.ctx.restore();
+  }
+
+  /** Menu, pausa, linfonodo. O clique que ainda não renderizou não atravessa a tela. */
+  public dropArmedShot() {
+      this.armedShot = null;
+      audioManager.skipShot();
+  }
+
+  /**
+   * O clique entra na fila do áudio antes da batida.
+   * O projétil só nasce quando essa batida chega no ouvido.
+   * Dash, onda nova e surge desmarcam o que ainda não saiu.
+   */
+  private resolveBeatShot(stats: PlayerStats) {
+      audioManager.armGun(stats.fireRate, this.organ.fireMul);
+      const scored = audioManager.organBeatMs() != null;
+      const blocked = this.isDashing || this.waveStartDelay > 0 || this.organ.charting() || (scored && this.surgeActive);
+      if (this.armedShot && blocked && audioManager.audioNow() < this.armedShot.at - 0.008) {
+          this.dropArmedShot();
+      }
+      const heard = audioManager.heardNow();
+      if (this.armedShot && (!Number.isFinite(this.armedShot.at) || heard > this.armedShot.at + 0.07)) {
+          this.armedShot = null;
+      }
+      if (this.armedShot && heard >= this.armedShot.at - 0.008) {
+          const target = blocked ? null : this.findTarget();
+          if (target) this.shoot(target, stats, this.armedShot.drum);
+          else audioManager.skipShot();
+          this.armedShot = null;
+      }
+      if (this.armedShot) return;
+      const drum = audioManager.takeDrum();
+      if (!drum) return;
+      if (!scored) {
+          if (blocked) return;
+          const target = this.findTarget();
+          if (target) this.shoot(target, stats, drum);
+          return;
+      }
+      if (blocked) {
+          audioManager.skipShot();
+          return;
+      }
+      const target = this.findTarget();
+      if (!target) {
+          audioManager.skipShot();
+          if (this.sessionStats.timePlayed > 30 && this.sessionStats.bulletsFired === 0) {
+              achievementManager.track('pacifist', 30);
+          }
+          return;
+      }
+      const at = audioManager.shotWhen();
+      if (!(at > 0)) {
+          audioManager.skipShot();
+          return;
+      }
+      this.armedShot = { at, drum };
+      audioManager.commitShot();
   }
 
   private findTarget(): Entity | null {

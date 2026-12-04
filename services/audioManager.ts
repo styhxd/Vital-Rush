@@ -14,6 +14,7 @@ import type { OrganId } from '../types';
 import { flushCoin, latchCoin, scheduleCadence, scheduleCoinTick, type CoinVoice } from './coinFeel';
 import { scheduleHurt, scheduleHurtClear, type HurtGrade } from './hurtFeel';
 import { fireTempo } from '../constants';
+import { heardDelay } from './beatClock';
 import { HEART_BED, LIVER_BED, LUNG_BED, OrganBed } from './organBed';
 import { STAR_STEPS, playStarDown, playStarFanfare, playStarKill, playStarStep, starBpm } from './starMusic';
 
@@ -195,6 +196,23 @@ export class AudioManager {
       const bed = this.activeBed();
       if (!bed || bed.failed) return null;
       return bed.beatMs();
+  }
+
+  /** O agora que já saiu do alto-falante. O projétil nasce aqui, junto do bumbo. */
+  public heardNow(): number {
+      const bed = this.activeBed();
+      if (bed && !bed.failed && bed.driving()) return bed.heardNow();
+      if (!this.ctx) return 0;
+      return this.ctx.currentTime - heardDelay(this.ctx.outputLatency, this.ctx.baseLatency);
+  }
+
+  /** O instante do tiro reservado, no relógio do áudio. */
+  public shotWhen(): number {
+      return this.activeBed()?.shotWhen() ?? 0;
+  }
+
+  public audioNow(): number {
+      return this.ctx?.currentTime ?? 0;
   }
 
   constructor() {}
@@ -2120,6 +2138,11 @@ export class AudioManager {
   public confirmShot() {
       const bed = this.activeBed();
       if (bed?.driving()) bed.strike();
+  }
+
+  /** Marca o clique na batida, antes do projétil aparecer. */
+  public commitShot() {
+      this.confirmShot();
   }
 
   /** A batida veio, mas o tiro não. Esquiva, surge e mira vazia passam em silêncio. */
