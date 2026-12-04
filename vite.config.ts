@@ -24,7 +24,7 @@ export default defineConfig({
   },
   server: {
     watch: {
-      ignored: ['**/.git/**', '**/node_modules/**', '**/release/**', '**/*.apk', '**/android/**/build/**'],
+      ignored: ['**/.git/**', '**/node_modules/**', '**/release/**', '**/*.apk', '**/android/**/build/**', '**/tools/**'],
     },
   },
 })

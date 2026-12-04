@@ -97,7 +97,7 @@ const clock = (patch: Partial<BeatClock> = {}): BeatClock => ({
 }
 
 {
-    const attack = 0.092;
+    const attack = 0.099;
     const c = clock({ phase: attack });
     const first = nextShotAt(c, 10);
     check('heart attack is the first shot', Math.abs(first - (10 + attack)) < 1e-9);
@@ -119,17 +119,31 @@ const clock = (patch: Partial<BeatClock> = {}): BeatClock => ({
     const shotFile = fileAt(resumed, shot);
     const m = Math.round((shotFile - attack) / beat);
     check('pause resumes on the attack', Math.abs(shotFile - (attack + m * beat)) < 1e-6 && shotFile >= saved - 1e-6);
-    const liver = clock({ phase: 0.418 });
+    const liver = clock({ phase: 0.216 });
     let p = nextShotAt(liver, 10);
     let liverOk = true;
     for (let n = 0; n < 8; n++) {
         const file = fileAt(liver, p);
-        const k = Math.round((file - 0.418) / beat);
+        const k = Math.round((file - 0.216) / beat);
         const nxt = nextShotAt(liver, p + 1e-4);
-        if (Math.abs(file - (0.418 + k * beat)) > 1e-6 || Math.abs(nxt - p - beat) > 1e-6) liverOk = false;
+        if (Math.abs(file - (0.216 + k * beat)) > 1e-6 || Math.abs(nxt - p - beat) > 1e-6) liverOk = false;
         p = nxt;
     }
     check('liver attack repeats every beat', liverOk);
+    const lungBeat = 60 / 136;
+    const lung = clock({ phase: 0.284, beatSec: lungBeat });
+    const lungFirst = nextShotAt(lung, 10);
+    check('lung attack is the first shot', Math.abs(lungFirst - (10 + 0.284)) < 1e-9);
+    let lungPrev = lungFirst;
+    let lungOk = true;
+    for (let n = 0; n < 16; n++) {
+        const next = nextShotAt(lung, lungPrev + 1e-4);
+        const file = fileAt(lung, next);
+        const k = Math.round((file - 0.284) / lungBeat);
+        if (Math.abs(next - lungPrev - lungBeat) > 1e-6 || Math.abs(file - (0.284 + k * lungBeat)) > 1e-6) lungOk = false;
+        lungPrev = next;
+    }
+    check('lung attack repeats every beat', lungOk);
 }
 
 if (failed) {

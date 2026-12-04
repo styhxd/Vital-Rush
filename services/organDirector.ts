@@ -1074,11 +1074,7 @@ export class OrganDirector {
                 this.systoleT = 0.16;
             }
         }
-        if (this.systoleT > 0) {
-            const kick = Math.min(1, this.systoleT / 0.1);
-            this.wind.x -= 1.4 * kick;
-            this.speedMul = Math.max(this.speedMul, 1 + 0.1 * kick);
-        }
+        // O pulso só pinta o fundo.
 
         this.traces = this.traces.filter(tr => {
             const before = tr.age;

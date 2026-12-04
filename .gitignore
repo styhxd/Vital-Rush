@@ -30,3 +30,5 @@ android/vital-upload.keystore
 android/local.properties
 release/
 *.apk
+__pycache__/
+tools/

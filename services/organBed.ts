@@ -7,8 +7,7 @@
  * mete o tiro na colcheia sem criar um segundo relógio.
  * O kick só existe quando o tiro sai. Esquiva, surge e mira vazia não batem.
  * O loop é o do buffer: o JavaScript não reabre a faixa no meio do compasso.
- * O bounce começa no tempo forte. A fase fica nele: um detector ruidoso
- * não empurra o tiro para o meio do compasso.
+ * O kick é a marcação no ouvido, em ms de arquivo. A fase fica nele.
  * Só a camada atual e a seguinte ficam na memória.
  */
 
@@ -31,7 +30,7 @@ export const HEART_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/heart/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: false,
-    attackMs: [0, 0, 0, 0, 0],
+    attackMs: [99, 99, 99, 99, 99],
 };
 
 export const LUNG_BED: OrganBedSpec = {
@@ -41,7 +40,7 @@ export const LUNG_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/lung/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: true,
-    attackMs: [0, 0, 0, 0, 0],
+    attackMs: [284, 284, 284, 284, 284],
 };
 
 export const LIVER_BED: OrganBedSpec = {
@@ -51,7 +50,7 @@ export const LIVER_BED: OrganBedSpec = {
         (n) => new URL(`../src/assets/music/liver/nivel-0${n}.ogg`, import.meta.url).href,
     ),
     air: false,
-    attackMs: [0, 0, 0, 0, 0],
+    attackMs: [216, 216, 216, 216, 216],
 };
 
 export class OrganBed {
